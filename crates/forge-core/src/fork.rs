@@ -542,15 +542,15 @@ pub async fn fork_repo(
     // A repo of the signer's with this name already exists: continue only if it is a fork
     // of this parent (an interrupted fork). Anything else would have the parent's manifests
     // and refs written into an unrelated repository, permanently.
-    if let Some(existing) = crate::resolve::find_named(
+    let existing = crate::resolve::find_named(
         client,
         forge,
         platform::decode_identifier(&owner)?,
         &opts.name,
     )
-    .await?
-    {
-        let of = crate::resolve::fork_parent(client, &existing).await?;
+    .await?;
+    if let Some(existing) = &existing {
+        let of = crate::resolve::fork_parent(client, existing).await?;
         if of.as_deref() != Some(parent.id()) {
             return Err(Error::Config(format!(
                 "you already have a repository named {} and it is not a fork of {}; pass \
@@ -614,13 +614,18 @@ pub async fn fork_repo(
 
     let mut refs_written = Vec::new();
     let refs_plan = if unreferenceable.is_empty() {
+        // An interrupted fork keeps the default branch it was made with, whatever its parent's is now.
+        let own_default = match existing {
+            Some(_) => svc.read_default_branch(&fork).await?,
+            None => None,
+        };
         default_branch_last(
             plan_refs(
                 &svc.read_refs(parent).await?,
                 &svc.read_refs(&fork).await?,
                 default_branch_only.then_some(opts.default_branch.as_str()),
             ),
-            &opts.default_branch,
+            own_default.as_deref().unwrap_or(&opts.default_branch),
         )
     } else {
         Vec::new()

@@ -1451,7 +1451,7 @@ function need(auth: WriteAuth | null): WriteAuth {
  * The membership document `(repoId, memberId)` of the type that holds `role` (a `writer` document
  * for writer, triage and reader), with the role it grants, or null.
  */
-async function findMembership(sdk: EvoSDK, repo: RepoRef, role: Role, memberId: string): Promise<{ readonly id: string; readonly role: Role | null } | null> {
+export async function findMembership(sdk: EvoSDK, repo: RepoRef, role: Role, memberId: string): Promise<{ readonly id: string; readonly role: Role | null } | null> {
   const type = memberDocOf(role)
   const { documents } = await queryDocumentsWithProof(
     sdk,

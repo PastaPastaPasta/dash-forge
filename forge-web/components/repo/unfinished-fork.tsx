@@ -44,15 +44,14 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   const latest = useRef(reload)
   latest.current = reload
   const { repo } = home
-  useEffect(
-    () =>
-      watchForkRun(repo, (on) => {
-        setRunning(on)
-        if (!on) void latest.current?.({ quiet: true })
-      }),
+  useEffect(() => {
+    setRunning(false)
+    return watchForkRun(repo, (on) => {
+      setRunning(on)
+      if (!on) void latest.current?.({ quiet: true })
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the repo
-    [repoKey(repo)],
-  )
+  }, [repoKey(repo)])
   if (!isPublic) return otherwise
   if (!source.settled) return <LoadingBlock label="Reading this fork" />
   if (source.error !== null) return <ErrorState message={source.error} cause={source.cause} onRetry={source.reload} />
@@ -68,13 +67,13 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
         <div className="mb-2 flex items-center gap-2">
           <GitFork className="h-5 w-5 text-fg-muted" aria-hidden />
           <h2 id="unfinished-fork-heading" className="text-prose">
-            {running ? `Copying ${parent.name}…` : "This fork isn't finished"}
+            {running && !open ? `Copying ${parent.name}…` : "This fork isn't finished"}
           </h2>
         </div>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
-          {running ? 'The copy is running in this browser. Keep its tab open; this page updates when it is done.' : mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
+          {running && !open ? 'The copy is running in this browser. Keep its tab open; this page updates when it is done.' : mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
         </p>
-        {running ? null : (
+        {running && !open ? null : (
           <div className="mt-3">
             {mine ? (
               <Button

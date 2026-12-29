@@ -61,9 +61,10 @@ export function scheduleReconnect(retry: () => void): () => void {
 export const QUIET_RETRY_MS = 6_000
 /**
  * Trouble this long after the last is a new one, with a quiet start of its own. Longer than a
- * hanging read takes to fail (`CALL_DEADLINE_MS`), so an outage is not quiet again at each retry.
+ * hanging read takes to fail (up to two minutes, with quorum recovery), so an outage is not quiet
+ * again at each retry.
  */
-const TROUBLE_GAP_MS = 90_000
+const TROUBLE_GAP_MS = 150_000
 
 let troubleSince = -Infinity
 let troubleAt = -Infinity

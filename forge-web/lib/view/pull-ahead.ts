@@ -9,14 +9,20 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import type { Network } from '../constants'
 import { contentKey, type RepoRef } from '../repo'
 import { loadPullOrMembersOnly } from './issues-view'
+import { onPullChanged } from './pull-changed'
 
 type PullRead = ReturnType<typeof loadPullOrMembersOnly>
 
 /** Older than this, the page reads the PR itself. */
 const AHEAD_MS = 30_000
 
-/** One page opens at a time: the newest read only. */
-let ahead: { readonly key: string; readonly at: number; readonly read: PullRead } | null = null
+/** One page opens at a time: the newest read only. `stop` ends its watch of the other tabs. */
+let ahead: { readonly key: string; readonly at: number; readonly read: PullRead; readonly stop: () => void } | null = null
+
+function drop(): void {
+  ahead?.stop()
+  ahead = null
+}
 
 const keyOf = (repo: RepoRef, number: number, network: Network): string => `${network}/${contentKey(repo)}#${number}`
 
@@ -24,7 +30,12 @@ export function readPullAhead(sdk: EvoSDK, repo: RepoRef, number: number, networ
   if (repo.visibility !== 'public' || !Number.isFinite(number)) return
   const read = loadPullOrMembersOnly(sdk, repo, number, network)
   read.catch(() => undefined)
-  ahead = { key: keyOf(repo, number, network), at: Date.now(), read }
+  drop()
+  // Changed in another tab before the page takes it: the page reads the PR itself.
+  const stop = onPullChanged((c) => {
+    if (c.network === network && c.repoId === repo.repoId && c.number === number) drop()
+  })
+  ahead = { key: keyOf(repo, number, network), at: Date.now(), read, stop }
 }
 
 /**
@@ -34,6 +45,6 @@ export function readPullAhead(sdk: EvoSDK, repo: RepoRef, number: number, networ
 export function takePullAhead(repo: RepoRef, number: number, network: Network): PullRead | null {
   const held = ahead
   if (held === null || held.key !== keyOf(repo, number, network)) return null
-  ahead = null
+  drop()
   return Date.now() - held.at < AHEAD_MS ? held.read : null
 }

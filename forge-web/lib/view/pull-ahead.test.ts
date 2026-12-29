@@ -3,6 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RepoRef } from '../repo'
 
 const load = vi.hoisted(() => vi.fn())
+const change = vi.hoisted(() => ({ tell: null as null | ((c: unknown) => void), stopped: 0 }))
+vi.mock('./pull-changed', () => ({
+  onPullChanged: (l: (c: unknown) => void) => {
+    change.tell = l
+    return () => void (change.stopped += 1)
+  },
+}))
 vi.mock('./issues-view', () => ({ loadPullOrMembersOnly: load }))
 const { readPullAhead, takePullAhead } = await import('./pull-ahead')
 
@@ -35,6 +42,15 @@ describe('a PR read ahead of its page', () => {
     vi.useFakeTimers()
     readPullAhead(SDK, repo(), 3, 'testnet')
     vi.advanceTimersByTime(30_000)
+    expect(takePullAhead(repo(), 3, 'testnet')).toBeNull()
+  })
+
+  it('is dropped when another tab changes that PR first', () => {
+    readPullAhead(SDK, repo(), 3, 'testnet')
+    change.tell!({ network: 'testnet', repoId: 'r', number: 4, state: 'closed' })
+    change.stopped = 0
+    change.tell!({ network: 'testnet', repoId: 'r', number: 3, state: 'closed' })
+    expect(change.stopped).toBe(1)
     expect(takePullAhead(repo(), 3, 'testnet')).toBeNull()
   })
 

@@ -25,6 +25,8 @@ const DONE: MirrorProgress = {
   startedAt: 100,
   mirroredAt: 200,
 }
+/** Its value is in the old repository's secrets only. */
+const UNSAVED = { ...DONE.runnerKey!, saved: false }
 const DOWNSTREAM = { refsBefore: null, workflowAdded: false, mirroredAt: null }
 
 describe('withAnswer', () => {
@@ -34,7 +36,7 @@ describe('withAnswer', () => {
   })
 
   it('clears the Forge repository, workflow and wait for another GitHub repository', () => {
-    expect(withAnswer(DONE, { github: gh('other') })).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM })
+    expect(withAnswer(DONE, { github: gh('other') })).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM, runnerKey: UNSAVED })
   })
 
   it('asks for the rights acknowledgement again for another GitHub repository, unless the answer comes with it', () => {
@@ -83,12 +85,12 @@ describe('resumed', () => {
   it('resumes the saved record, and a repository checked before signing in wins over it', () => {
     expect(resumed(EMPTY_PROGRESS, DONE, 999)).toBe(DONE)
     expect(resumed({ ...EMPTY_PROGRESS, github: gh('project') }, DONE, 999)).toEqual(DONE)
-    expect(resumed({ ...EMPTY_PROGRESS, github: gh('other') }, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM })
+    expect(resumed({ ...EMPTY_PROGRESS, github: gh('other') }, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: false, actionLater: null, repo: null, ...DOWNSTREAM, runnerKey: UNSAVED })
   })
 
   it('carries the acknowledgement of a repository checked before signing in, and asks again for another', () => {
     const acked = { ...EMPTY_PROGRESS, github: gh('other'), rightsAcknowledged: true }
-    expect(resumed(acked, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: true, actionLater: null, repo: null, ...DOWNSTREAM })
+    expect(resumed(acked, DONE, 999)).toEqual({ ...DONE, github: gh('other'), rightsAcknowledged: true, actionLater: null, repo: null, ...DOWNSTREAM, runnerKey: UNSAVED })
     expect(resumed({ ...EMPTY_PROGRESS, github: gh('project') }, { ...DONE, rightsAcknowledged: false }, 999).rightsAcknowledged).toBe(false)
   })
 })

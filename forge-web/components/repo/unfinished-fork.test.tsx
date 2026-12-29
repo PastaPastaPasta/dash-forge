@@ -94,6 +94,11 @@ describe('UnfinishedFork', () => {
     await act(async () => s.run!(false))
     expect(reload).toHaveBeenCalledWith({ quiet: true })
     expect(host.querySelector('button')?.textContent).toBe('Finish the fork')
+    // Another fork opened in place of one that is copying starts from its own state.
+    await act(async () => s.run!(true))
+    const other = home()
+    await render({ ...other, repo: { ...other.repo, repoId: 'g', name: 'other-fork' } })
+    expect(host.querySelector('button')?.textContent).toBe('Finish the fork')
   })
 
   it('is an ordinary empty repo when the original has no such branch or is not public', async () => {

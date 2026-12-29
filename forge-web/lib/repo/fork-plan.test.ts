@@ -14,10 +14,11 @@ const s = vi.hoisted(() => ({
   packs: {} as Record<string, unknown[]>,
   refs: {} as Record<string, unknown[]>,
   config: null as unknown,
+  maintainer: null as unknown,
   wrote: [] as string[],
   gate: null as Promise<void> | null,
 }))
-vi.mock('./writes', async (orig) => ({ ...(await orig<object>()), createRepo: vi.fn(async () => ({ repoId: 'F'.repeat(44), name: 'proj' })) }))
+vi.mock('./writes', async (orig) => ({ ...(await orig<object>()), createRepo: vi.fn(async () => ({ repoId: 'F'.repeat(44), name: 'proj' })), findMembership: async () => s.maintainer }))
 vi.mock('../sdk', async (orig) => ({ ...(await orig<object>()), queryDocumentsWithProof: vi.fn(async () => ({ documents: [] })) }))
 vi.mock('./packs', async (orig) => ({ ...(await orig<object>()), readRepoPackManifests: vi.fn(async (_: unknown, r: { repoId: string }) => s.packs[r.repoId] ?? []) }))
 vi.mock('./refs', async (orig) => ({ ...(await orig<object>()), readRefs: vi.fn(async (_: unknown, r: { repoId: string }) => s.refs[r.repoId] ?? []) }))
@@ -52,6 +53,7 @@ beforeEach(() => {
   s.packs = { [PARENT]: [pack(1, OWNER), pack(2, OWNER), pack(3, OWNER)] }
   s.refs = { [PARENT]: ['refs/heads/main', 'refs/heads/dev', 'refs/tags/v1', 'refs/mirror/pull/7/head'].map(ref) }
   s.config = null
+  s.maintainer = null
   s.wrote = []
   s.gate = null
 })
@@ -69,7 +71,7 @@ const planned = (p: Awaited<ReturnType<typeof planFork>>): string[] => [...p.man
 describe('planFork', () => {
   it('plans a new fork whole', async () => {
     const plan = await planFork(sdk, parent)
-    expect(plan).toMatchObject({ created: false, forkRefs: [] })
+    expect(plan).toMatchObject({ setup: ['repo', 'maintainer', 'config'], forkRefs: [] })
     expect(planned(plan)).toEqual([hash(1), hash(2), hash(3), 'refs/heads/dev', 'refs/heads/main', 'refs/tags/v1'])
     expect(await written()).toEqual(planned(plan))
   })
@@ -78,13 +80,15 @@ describe('planFork', () => {
     s.packs[FORK] = [pack(1, ME), pack(2, 'S'.repeat(44))]
     s.refs[FORK] = [ref('refs/heads/dev')]
     const plan = await planFork(sdk, parent, fork)
-    expect(plan).toMatchObject({ created: false, forkRefs: ['refs/heads/dev'] })
+    expect(plan).toMatchObject({ setup: ['maintainer', 'config'], forkRefs: ['refs/heads/dev'] })
     expect(plan.parentRefs.map((r) => r.refName)).toHaveLength(3)
     // A pack someone else recorded is not the owner's own record.
     expect(planned(plan)).toEqual([hash(2), hash(3), 'refs/heads/main', 'refs/tags/v1'])
     expect(await written()).toEqual(planned(plan))
+    s.maintainer = {}
+    expect((await planFork(sdk, parent, fork)).setup).toEqual(['config'])
     s.config = { defaultBranch: 'main' }
-    expect((await planFork(sdk, parent, fork)).created).toBe(true)
+    expect((await planFork(sdk, parent, fork)).setup).toEqual([])
   })
 })
 
@@ -120,6 +124,32 @@ describe('one run per fork', () => {
     await first
     await vi.waitFor(() => expect(seen).toEqual([true, false]))
     expect(s.wrote).toHaveLength(6)
+  })
+
+  it('tells of a run that starts while the page is open, and nothing once the page is gone', async () => {
+    vi.useFakeTimers()
+    try {
+      fakeLocks()
+      const seen: boolean[] = []
+      const stop = watchForkRun(fork, (on) => seen.push(on))
+      await vi.advanceTimersByTimeAsync(10)
+      let go = (): void => undefined
+      s.gate = new Promise<void>((r) => (go = r))
+      const run = forkRepoV2(sdk, auth, parent, { name: 'proj', defaultBranch: 'main' })
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(seen).toEqual([true])
+      go()
+      await run
+      await vi.advanceTimersByTimeAsync(10)
+      expect(seen).toEqual([true, false])
+      stop()
+      const again = forkRepoV2(sdk, auth, parent, { name: 'proj', defaultBranch: 'main' })
+      await vi.advanceTimersByTimeAsync(12_000)
+      await again
+      expect(seen).toEqual([true, false])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('has nothing to tell when no run is going', async () => {

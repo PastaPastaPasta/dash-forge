@@ -14,7 +14,7 @@ const MANIFESTS = [
   { packHash: 'aa'.repeat(32), kind: 0, sizeBytes: 3 * 1048576, objectCount: 1, chunkCount: 0, storage: 1, uris: ['https://parent.example/a'] },
   { packHash: 'bb'.repeat(32), kind: 0, sizeBytes: 1048576, objectCount: 1, chunkCount: 0, storage: 1, uris: ['platform://core/r/owner/bb'] },
 ]
-vi.mock('@/hooks/use-async', () => ({ useAsync: () => ({ data: { manifests: MANIFESTS, refs: state.refs, parentRefs: state.parentRefs, forkRefs: state.forkRefs, created: true, unreferenceable: [], onPlatform: new Set(['bb'.repeat(32)]), ...state.plan }, error: null }) }))
+vi.mock('@/hooks/use-async', () => ({ useAsync: () => ({ data: { manifests: MANIFESTS, refs: state.refs, parentRefs: state.parentRefs, forkRefs: state.forkRefs, setup: [], unreferenceable: [], onPlatform: new Set(['bb'.repeat(32)]), ...state.plan }, error: null }) }))
 vi.mock('@/hooks/use-storage-config', () => ({
   useStorageConfig: () => ({ config: state.storage, usable: state.storage, needsUnlock: state.needsUnlock, sealed: state.needsUnlock, error: state.error, loading: false, reload: state.reload }),
 }))
@@ -197,7 +197,7 @@ describe('a fork that exists already', () => {
 
   it('counts the maintainer and settings an interrupted fork never got', async () => {
     state.check.mockResolvedValue({ kind: 'resume', repoId: 'f' })
-    state.plan = { created: false }
+    state.plan = { setup: ['maintainer', 'config'] }
     await render()
     expect(host.querySelector('[data-testid="fork-plan"]')?.textContent).toMatch(/^Still to write: maintainer and config, 2 pack manifests by reference, and no branches: 4 signed writes/)
   })

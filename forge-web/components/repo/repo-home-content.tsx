@@ -142,7 +142,10 @@ export function RepoHomeContent({
 
   // A repo being made public has no public branch until its code is published: say so to everyone
   // rather than invite them to push to an empty repo (DESIGN §4.10).
-  if (!tipOid) return <BeingMadePublicState home={home} empty={home.v2.forkOf ? <UnfinishedFork home={home} reload={reload} otherwise={unborn} /> : unborn} loading={<LoadingBlock label="Reading this repo" />} />
+  // A fork writes its default branch last: without one it is unfinished, even when a tag of the same
+  // name gives the page a tip.
+  const unfinished = !refParam && Boolean(home.v2.forkOf) && home.refsPending !== true && !home.branches.some((b) => b.refName === `refs/heads/${home.defaultBranch}`)
+  if (!tipOid || unfinished) return <BeingMadePublicState home={home} empty={home.v2.forkOf ? <UnfinishedFork home={home} reload={reload} otherwise={unborn} /> : unborn} loading={<LoadingBlock label="Reading this repo" />} />
 
   return (
     <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>

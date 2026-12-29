@@ -45,6 +45,7 @@ vi.mock('@/components/repo/go-to-file', () => ({ GoToFile: () => null }))
 vi.mock('@/components/repo/ref-switcher', async (orig) => ({ ...(await orig<typeof import('@/components/repo/ref-switcher')>()), RefSwitcher: () => <button type="button">main</button> }))
 vi.mock('@/components/repo/recent-push-banner', () => ({ RecentPushBanner: () => null }))
 vi.mock('@/components/repo/phone-clone', () => ({ PhoneCloneBox: () => null }))
+vi.mock('@/components/repo/unfinished-fork', () => ({ UnfinishedFork: () => <p>unfinished fork</p> }))
 vi.mock('@/components/repo/fork-sync', () => ({ ForkSyncBar: () => null }))
 vi.mock('@/lib/view/repo-facts', () => ({ loadRepoFacts: async () => undefined }))
 vi.mock('@/components/repo/permalink', () => ({ pinnedHref: () => '', usePermalinkKey: () => undefined }))
@@ -245,5 +246,19 @@ describe('the last-seen list', () => {
     const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')
     act(() => button?.click())
     expect(retry).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a fork whose default branch has not arrived', () => {
+  it('is unfinished, even when a tag of the same name gives the page a tip', async () => {
+    browse.ready = true
+    const whole = home(NEW)
+    const fork = { ...whole, v2: { ...whole.v2, forkOf: 'P' }, branches: [], tags: [{ ...whole.branches[0], refName: 'refs/tags/main' }] } as unknown as RepoHome
+    act(() => root.render(<RepoHomeContent home={fork} addr={addr} />))
+    await flush()
+    expect(host.textContent).toContain('unfinished fork')
+    act(() => root.render(<RepoHomeContent home={{ ...whole, v2: fork.v2 }} addr={addr} />))
+    await flush()
+    expect(host.textContent).not.toContain('unfinished fork')
   })
 })

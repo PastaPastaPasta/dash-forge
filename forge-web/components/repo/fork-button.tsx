@@ -204,8 +204,7 @@ export function ForkDialog({
   const defaultOnly = onlyPicked ?? !(copyMore || copiedOthers)
   // The refs this fork copies: the default branch alone, or every branch and tag.
   const refs = useMemo(() => (p?.refs ?? []).filter((r) => !defaultOnly || r.refName === defaultRef), [p, defaultOnly, defaultRef])
-  // The repository, its maintainer and its settings: an interrupted fork may lack the last two.
-  const setup = intoId === null ? 3 : p?.created === false ? 2 : 0
+  const setup = p?.setup
   const cost = useMemo(() => {
     const manifests = p === null ? [] : pricedManifests(p, copyTo)
     // After the fork's repo document, the owner has written to forge-core, and the new repo has
@@ -213,8 +212,9 @@ export function ForkDialog({
     // is new to it (QW3-037: the plan priced every write as a steady one).
     const after: FirstWrite = { contract: false }
     return sumPreviews([
-      ...(setup === 3 ? [previewCreate('repo', { name: normalized || parent.name, description: description.trim(), defaultBranch: defaults.defaultBranch, visibility: 'public' })] : []),
-      ...(setup > 0 ? [previewCreate('maintainer', {}, after), previewCreate('config', { defaultBranch: defaults.defaultBranch }, { ...after, repo: true })] : []),
+      ...(setup?.includes('repo') ? [previewCreate('repo', { name: normalized || parent.name, description: description.trim(), defaultBranch: defaults.defaultBranch, visibility: 'public' })] : []),
+      ...(setup?.includes('maintainer') ? [previewCreate('maintainer', {}, after)] : []),
+      ...(setup?.includes('config') ? [previewCreate('config', { defaultBranch: defaults.defaultBranch }, { ...after, repo: true })] : []),
       ...manifests.map((m, i) => previewCreate('packManifest', { uris: m.uris }, { ...after, repo: i === 0 })),
       ...refs.map((r, i) => previewCreate('refUpdate', { refName: r.refName }, { ...after, repo: i === 0, target: true })),
     ])
@@ -287,7 +287,7 @@ export function ForkDialog({
   const adding = check?.kind === 'resume' || check?.kind === 'ready'
   // Until the name is checked, neither a price nor "you already have one" is known.
   const checking = check === null && checkError === null && nameError === null && !typed
-  const writes = setup + (p?.manifests.length ?? 0) + refs.length
+  const writes = (setup?.length ?? 0) + (p?.manifests.length ?? 0) + refs.length
   // Everything the parent offers is in the fork already.
   const nothing = intoId !== null && p !== null && writes === 0
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
@@ -425,7 +425,7 @@ export function ForkDialog({
                       </p>
                     ) : (
                       <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-plan">
-                        {setup === 3 ? 'Repository, maintainer and config, ' : setup === 2 ? 'Still to write: maintainer and config, ' : 'Still to copy: '}{intoId !== null && p.manifests.length === 0
+                        {setup?.includes('repo') ? 'Repository, maintainer and config, ' : setup?.length ? `Still to write: ${setup.join(' and ')}, ` : 'Still to copy: '}{intoId !== null && p.manifests.length === 0
                           ? null
                           : `${plural(p.manifests.length, 'pack manifest')} ${copyTo && toCopy.length > 0 ? `(${toCopy.length} copied to ${copyTo.name}, ${formatBytes(toCopy.reduce((n, m) => n + m.sizeBytes, 0))})` : 'by reference'}, and `}
                         {copiedRefs(refs)}{intoId === null ? ' copied' : ''}:{' '}
