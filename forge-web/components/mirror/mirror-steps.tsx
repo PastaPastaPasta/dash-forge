@@ -1006,7 +1006,7 @@ export function WorkflowStep({
   const toAdd = secrets.filter((s) => s.name !== 'DASH_FORGE_KEY' || runnerKey?.saved !== true)
   // Until the latest commit is read, the file has none: nothing for the person to fix.
   const yamlError = commit === '' && master.loading ? null : yaml.error
-  const problem = capError !== null || overBudget || yamlError !== null
+  const problem = overBudget || yamlError !== null
   const [optionsOpen, setOptionsOpen] = useState(false)
   const copies = `${noReleases ? 'code' : 'code and releases'}${collab ? ', issues and pull requests' : ''}`
 

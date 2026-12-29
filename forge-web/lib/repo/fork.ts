@@ -264,7 +264,7 @@ async function branchTip(sdk: EvoSDK, repo: RepoRef, branch: string, history: Co
 }
 
 /** Where `branch` of `repo` points, or null (no such branch). */
-export async function readBranchTip(sdk: EvoSDK, repo: RepoRef, branch: string): Promise<string | null> {
+export async function readTipToCopy(sdk: EvoSDK, repo: RepoRef, branch: string): Promise<string | null> {
   return branchTip(sdk, repo, branch, (await readConfigBundle(sdk, repo)).history)
 }
 
@@ -476,15 +476,16 @@ async function exclusive<T>(fork: Parameters<typeof forkLock>[0], run: () => Pro
  */
 export function watchForkRun(fork: RepoRef, onChange: (running: boolean) => void): () => void {
   const locks = webLocks()
+  if (locks === undefined) return () => undefined
   const stop = new AbortController()
   const watch = async (): Promise<void> => {
-    const { held } = await locks!.query()
+    const { held } = await locks.query()
     if (stop.signal.aborted || !held?.some((l) => l.name === forkLock(fork))) return
     onChange(true)
-    await locks!.request(forkLock(fork), { mode: 'shared', signal: stop.signal }, () => undefined)
+    await locks.request(forkLock(fork), { mode: 'shared', signal: stop.signal }, () => undefined)
     onChange(false)
   }
-  if (locks !== undefined) watch().catch(() => undefined)
+  watch().catch(() => undefined)
   return () => stop.abort()
 }
 

@@ -20,7 +20,7 @@ import { repoHref } from '@/hooks/use-query-param'
 import type { ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
-import { readBranchTip, readForkParent, repoKey, watchForkRun } from '@/lib/repo'
+import { readTipToCopy, readForkParent, repoKey, watchForkRun } from '@/lib/repo'
 import { neverPushed, type RepoHome } from '@/lib/view'
 
 /** `otherwise`: what the page shows of a repo with no default branch; also when the parent has none to copy. */
@@ -34,7 +34,7 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   const source = useAsync(
     async () => {
       const parent = await readForkParent(sdk!, home.repo)
-      return parent !== null && (await readBranchTip(sdk!, parent, home.defaultBranch)) !== null ? parent : null
+      return parent !== null && (await readTipToCopy(sdk!, parent, home.defaultBranch)) !== null ? parent : null
     },
     [ready, repoKey(home.repo), home.defaultBranch],
     { enabled: ready && sdk !== null && isPublic },

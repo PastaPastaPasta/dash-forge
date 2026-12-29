@@ -29,7 +29,7 @@ vi.mock('@/lib/repo', async (orig) => ({
     if (s.fail) throw new Error('bad proof')
     return s.parent
   },
-  readBranchTip: async () => s.tip,
+  readTipToCopy: async () => s.tip,
   watchForkRun: (_fork: unknown, onChange: (running: boolean) => void) => {
     s.run = onChange
     return () => undefined

@@ -428,7 +428,7 @@ export {
   copyGroups,
   type CopyPack,
   planFork,
-  readBranchTip,
+  readTipToCopy,
   planManifests,
   planRefs,
   planSyncManifests,

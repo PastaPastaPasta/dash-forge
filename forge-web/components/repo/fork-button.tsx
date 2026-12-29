@@ -195,17 +195,18 @@ export function ForkDialog({
     { enabled: ready && sdk !== null && intoId !== null },
   )
   const plan = intoId === null ? fresh : missing
+  const p = plan.data
+  const parentRefs = p?.parentRefs ?? []
 
   // GitHub's default: the default branch alone. A fork that has other refs of its parent's was
   // copying them all (its default branch goes last), so finishing it takes the rest too.
-  const copiedOthers = (plan.data?.parentRefs ?? []).some((r) => r.refName !== defaultRef && plan.data?.forkRefs.includes(r.refName))
+  const copiedOthers = parentRefs.some((r) => r.refName !== defaultRef && p?.forkRefs.includes(r.refName))
   const defaultOnly = onlyPicked ?? !(copyMore || copiedOthers)
   // The refs this fork copies: the default branch alone, or every branch and tag.
-  const refs = useMemo(() => (plan.data?.refs ?? []).filter((r) => !defaultOnly || r.refName === defaultRef), [plan.data, defaultOnly, defaultRef])
+  const refs = useMemo(() => (p?.refs ?? []).filter((r) => !defaultOnly || r.refName === defaultRef), [p, defaultOnly, defaultRef])
   // The repository, its maintainer and its settings: an interrupted fork may lack the last two.
-  const setup = intoId === null ? 3 : plan.data?.created === false ? 2 : 0
+  const setup = intoId === null ? 3 : p?.created === false ? 2 : 0
   const cost = useMemo(() => {
-    const p = plan.data
     const manifests = p === null ? [] : pricedManifests(p, copyTo)
     // After the fork's repo document, the owner has written to forge-core, and the new repo has
     // no config, pack or ref yet: its first of each builds the repo's subtrees, and each ref name
@@ -217,7 +218,7 @@ export function ForkDialog({
       ...manifests.map((m, i) => previewCreate('packManifest', { uris: m.uris }, { ...after, repo: i === 0 })),
       ...refs.map((r, i) => previewCreate('refUpdate', { refName: r.refName }, { ...after, repo: i === 0, target: true })),
     ])
-  }, [plan.data, copyTo, refs, setup, normalized, parent.name, description, defaults.defaultBranch])
+  }, [p, copyTo, refs, setup, normalized, parent.name, description, defaults.defaultBranch])
 
   const submitLabel = check?.kind === 'resume' ? 'Finish the fork' : check?.kind === 'ready' ? 'Copy to your fork' : 'Sign & fork'
   // Closed first: the fork's page may be drawn in place of this one, with the dialog still over it.
@@ -280,7 +281,6 @@ export function ForkDialog({
     }
   }
 
-  const p = plan.data
   // A fork that already works: opening it is the action, and nothing here is priced or signed.
   const forked = check?.kind === 'ready' && !copyMore
   // The repo and config are written: only what is missing from the fork is.
@@ -290,7 +290,6 @@ export function ForkDialog({
   const writes = setup + (p?.manifests.length ?? 0) + refs.length
   // Everything the parent offers is in the fork already.
   const nothing = intoId !== null && p !== null && writes === 0
-  const parentRefs = p?.parentRefs ?? []
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
   const toCopy = copyTo ? copyable : []
   // Stored settings this tab cannot open: never fall back to by-reference without being asked.
@@ -433,7 +432,7 @@ export function ForkDialog({
                         {plural(writes, 'signed write')}, {forkDuration(writes)}.
                       </p>
                     )}
-                    {defaultOnly && !parentRefs.some((r) => r.refName === defaultRef) && parentRefs.length > 0 && p.unreferenceable.length === 0 ? (
+                    {defaultOnly && !parentRefs.some((r) => r.refName === defaultRef) && parentRefs.length > 0 ? (
                       <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="fork-no-default">
                         {parent.name} has no <span className="font-mono">{defaults.defaultBranch}</span> branch yet: untick to copy its other branches.
                       </p>
