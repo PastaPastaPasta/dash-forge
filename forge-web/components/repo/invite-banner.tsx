@@ -131,7 +131,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
   // The owner adds them from another browser: look for it while this page is open, then show the
   // repo as a member sees it, without a reload.
   const who = `${network}:${repo.repoId}:${identity ?? ''}`
-  const [added, setAdded] = useState<{ readonly who: string; readonly done: boolean } | null>(null)
+  const [added, setAdded] = useState<{ readonly who: string; readonly done: boolean; readonly keySince?: number } | null>(null)
   const joined = added?.who === who ? added : null
   // Once accepted here, only a read that finds them a member changes what the banner says.
   const shown: Standing | null = joined?.done === true ? 'member' : accepted && standing.data !== 'member' ? 'accepted' : standing.data
@@ -152,15 +152,16 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
       if (mine === undefined || signal.aborted) return
       setAdded({ who, done: false })
       // The add writes the membership first and the member's copy of the key a moment later.
+      let shared = true
       if (repo.visibility === 'private' && mine.role !== 'bot') {
-        await retryUntil(() => holdsKeyShareSince(sdk, repo, identity, mine.createdAt).catch(() => false), Boolean, KEY_SHARE_ATTEMPTS, undefined, signal)
+        shared = await retryUntil(() => holdsKeyShareSince(sdk, repo, identity, mine.createdAt).catch(() => false), Boolean, KEY_SHARE_ATTEMPTS, undefined, signal)
       }
       if (signal.aborted) return
       void markThreadSeen(network, identity, accessThreadKey(repo.repoId), Math.max(Date.now(), mine.createdAt)).catch(() => undefined)
       toast({ tone: 'ok', title: `You have ${ROLE_LABEL[mine.role]} access to ${repo.name} now` })
-      if (repo.visibility === 'private') refreshPrivateHome(repo)
+      refreshPrivateHome(repo)
       viewerRoleChanged()
-      setAdded({ who, done: true })
+      setAdded({ who, done: true, ...(shared ? {} : { keySince: mine.createdAt }) })
     } catch {
       // Read again on the next round.
       if (!signal.aborted) setAdded(null)
@@ -169,6 +170,16 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
     }
   }
   usePollWhileVisible(applies && ready && sdk !== null && shown === 'accepted', () => void look(), shown)
+  // The repo opened before its key was shared: open it again once it is.
+  const keySince = joined?.keySince
+  const lookForKey = async (): Promise<void> => {
+    const { signal } = visit.current
+    if (sdk === null || identity === null || keySince === undefined) return
+    if (!(await holdsKeyShareSince(sdk, repo, identity, keySince).catch(() => false)) || signal.aborted) return
+    setAdded({ who, done: true })
+    refreshPrivateHome(repo)
+  }
+  usePollWhileVisible(ready && keySince !== undefined, () => void lookForKey(), keySince)
   // Once it is known whether this browser holds a key (Sign in vs Unlock), and never to the
   // owner's own locked session.
   if (invited && identity === null && !resuming && (vaultsLoaded || vaultsError !== null) && lockedIdentity !== repo.ownerId) {

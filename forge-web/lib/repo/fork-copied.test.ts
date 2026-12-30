@@ -30,3 +30,11 @@ it('names the branches whose tip is, or once was, the parent’s', async () => {
   ]
   expect([...(await copiedFromParent(sdk, PARENT, pushes))]).toEqual(['refs/heads/dev'])
 })
+
+it('does not count an update the parent never took: a plain push to its protected branch', async () => {
+  const config = { $id: 'cfg', $ownerId: PARENT.ownerId, $createdAt: 0, repoId: PARENT.repoId, defaultBranch: 'main', protectedPatterns: ['refs/heads/dev'] }
+  const sdk = mockSdk({ CORE: { config: [config], refUpdate: [push('refs/heads/dev', A)], protectedRefUpdate: [push('refs/heads/dev', B)] } }, newSeen())
+  const at = (tip: string) => copiedFromParent(sdk, PARENT, [{ refName: 'refs/heads/dev', tip }]).then((s) => s.size)
+  expect(await at(A)).toBe(0)
+  expect(await at(B)).toBe(1)
+})

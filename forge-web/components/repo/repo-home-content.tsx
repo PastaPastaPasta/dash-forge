@@ -472,7 +472,7 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
   // The steps are for whoever pushes here. Signed out, or with the role unread, the viewer may be
   // that person: folded. Anyone else has nothing to do with an empty repo.
   // A writer cannot push to a protected default branch: the first push is a maintainer's.
-  const maintainerFirst = !askOrg && role === 'writer' && identity !== home.repo.ownerId && branchProtected(home, shortBranch)
+  const maintainerFirst = !askOrg && role === 'writer' && identity !== home.repo.ownerId && home.config !== null && branchProtected(home, shortBranch)
   const pushes = (canConfigure && !maintainerFirst) || askOrg
   const mayPush = identity === null || failed
   // This browser's key was registered here with 12 words or an identity file, not by a wallet (an

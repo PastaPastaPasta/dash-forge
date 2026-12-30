@@ -47,6 +47,7 @@ import { contractHasIndex, contractHasProperty } from '../repo/contract-shape'
 import type { Event } from '../rules'
 import { hiddenItems } from '../rules/moderation'
 import { ROLE_LABEL } from '../rules/roles'
+import type { Role } from '../rules/v2'
 import { EVENT_AS_MAINTAINER } from '../repo/moderation-fold'
 import { contractOf } from '../repo/source'
 import { isLegalRefName, refNameHashMatches } from '../rules/oid'
@@ -178,8 +179,14 @@ export type RepoReason = 'owner' | 'maintainer' | 'writer' | 'triage' | 'reader'
 export interface RepoSub {
   readonly repo: RepoLite
   readonly reason: RepoReason
-  /** A repo I belong to: when I was given my role there, and by whom (an earlier build stored none). */
-  readonly added?: { readonly at: number; readonly by: string }
+}
+
+/** A role someone gave me in their repo. */
+export interface AccessGrant {
+  readonly repo: RepoLite
+  readonly role: Role
+  readonly at: number
+  readonly by: string
 }
 
 /** A repo's "gave you access" thread key ({@link threadKey}). */
@@ -188,17 +195,16 @@ export function accessThreadKey(repoId: string): string {
 }
 
 /**
- * "@owner gave you Write access" for each repo of `subs` that made me a member, or changed my role,
+ * "@owner gave you Write access" for each grant of `subs` that made me a member, or changed my role,
  * within the last {@link BACKFILL_MS} and was not said yet (`said`: by repo id, the time of the last
  * one). Nothing on chain addresses an invitee, so this is how they learn they were added. Stored as
  * a kind earlier builds draw (a row about the repo, leading to its home): they share the store.
  */
 export function accessItems(subs: Subscriptions, me: string, said: Readonly<Record<string, number>>, now: number): InboxItem[] {
-  return subs.repos.flatMap(({ repo, reason, added }) => {
-    if (added === undefined || reason === 'owner' || reason === 'watched' || reason === 'starred') return []
-    if (added.by === me || added.at < now - BACKFILL_MS || (said[repo.id] ?? 0) >= added.at) return []
-    const what = reason === 'bot' ? 'added you as a bot' : `gave you ${ROLE_LABEL[reason]} access`
-    return [{ id: `access:${repo.id}:${added.at}`, kind: 'repoPublic' as const, access: true as const, repo, what, actor: added.by, at: added.at, read: false }]
+  return (subs.grants ?? []).flatMap(({ repo, role, at, by }) => {
+    if (by === me || at < now - BACKFILL_MS || (said[repo.id] ?? 0) >= at) return []
+    const what = role === 'bot' ? 'added you as a bot' : `gave you ${ROLE_LABEL[role]} access`
+    return [{ id: `access:${repo.id}:${at}`, kind: 'repoPublic' as const, access: true as const, repo, what, actor: by, at, read: false }]
   })
 }
 
@@ -250,6 +256,8 @@ export interface Subscriptions {
   readonly at: number
   readonly repos: RepoSub[]
   readonly threads: ThreadSub[]
+  /** The roles I was given lately, whatever the caps left out (an earlier build stored none). */
+  readonly grants?: readonly AccessGrant[]
   /** How many were left out by the caps. */
   readonly droppedRepos: number
   readonly droppedThreads: number
@@ -1037,14 +1045,15 @@ export async function computeSubscriptions(
 
   const repoSubs: RepoSub[] = []
   const seen = new Set<string>()
-  const addRepo = (repo: RepoLite, reason: RepoReason, added?: RepoSub['added']): void => {
+  const addRepo = (repo: RepoLite, reason: RepoReason): void => {
     if (seen.has(repo.id)) return
     seen.add(repo.id)
-    repoSubs.push({ repo, reason, ...(added !== undefined ? { added } : {}) })
+    repoSubs.push({ repo, reason })
   }
   const mine = ok(owned, { owned: [], member: [] })
   for (const r of mine.owned) addRepo(repoLite(r), 'owner')
-  for (const r of mine.member) addRepo(repoLite(r), r.role ?? 'writer', r.added)
+  for (const r of mine.member) addRepo(repoLite(r), r.role ?? 'writer')
+  const grants = mine.member.flatMap((r): AccessGrant[] => (r.added !== undefined && r.role !== undefined && r.added.at >= now - BACKFILL_MS ? [{ repo: repoLite(r), role: r.role, ...r.added }] : []))
   const starIds = ok(starred, EMPTY_PAGE).rows.filter((id) => !seen.has(id))
   const watchIds = ok(watching, EMPTY_PAGE).rows.filter((id) => !seen.has(id))
   const commentedTargets = ok(commented, [])
@@ -1146,6 +1155,7 @@ export async function computeSubscriptions(
     at: now,
     repos: repoSubs.slice(0, MAX_REPOS),
     threads: threads.slice(0, MAX_THREADS),
+    ...(grants.length > 0 ? { grants } : {}),
     droppedRepos: Math.max(0, repoSubs.length - MAX_REPOS),
     droppedThreads: Math.max(0, threads.length - MAX_THREADS),
     ...(incomplete.length > 0 ? { incomplete } : {}),

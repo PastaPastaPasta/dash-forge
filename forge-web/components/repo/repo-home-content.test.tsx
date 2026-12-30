@@ -357,11 +357,18 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     role = 'writer'
     for (const records of [[], [{ orgId: 'another-org' }]]) {
       orgs.records = records
-      render(home([]))
+      render({ ...home([]), config: { protectedPatterns: ['refs/heads/main'] } } as unknown as RepoHome)
       expect(ask()).toBeNull()
       expect(host.textContent).toContain('Only maintainers can push to main, so the first push is theirs. Then push your own branch and open a pull request.')
       expect(pushLines()).toEqual([])
     }
+  })
+
+  it('leaves a writer the push steps on a repo without a config, which protects nothing', () => {
+    role = 'writer'
+    orgs.records = []
+    render(home([]))
+    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
   })
 
   it('does not ask on a private repo, where the organization takes no member requests', () => {

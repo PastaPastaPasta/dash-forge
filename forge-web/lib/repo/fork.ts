@@ -37,11 +37,13 @@
  * written ({@link syncDecision}): a branch with commits of its own is never moved.
  */
 
+import { bytesToHex } from '@noble/hashes/utils.js'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { PACK_KIND } from '../constants'
 import { isRecordableUri } from '../net'
 import type { ForgeIds } from '../deployments'
+import { mergeBaseTips } from '../rules'
 import { orderPackCopies, type Role } from '../rules/v2'
 import { bytesToBase64, queryAllDocuments, queryDocumentsWithProof, type WriteAuth } from '../sdk'
 import { readConfigBundle, type ConfigBundle } from './config'
@@ -266,13 +268,15 @@ async function branchTip(sdk: EvoSDK, repo: RepoRef, branch: string, history: Co
 /**
  * The branches of `pushes` that still stand where a fork's copy put them: `parent`'s branch of that
  * name is, or once was, at the same tip. The forker signed the copy, so nothing else tells it from
- * a push of their own. Two reads per branch.
+ * a push of their own. The parent's config, and two reads per branch.
  */
 export async function copiedFromParent(sdk: EvoSDK, parent: RepoRef, pushes: readonly { readonly refName: string; readonly tip: string }[]): Promise<ReadonlySet<string>> {
+  const config = readConfigBundle(sdk, parent)
   const copied = await Promise.all(
     pushes.map(async ({ refName, tip }) => {
-      const updates = await readRefUpdates(sdk, parent, bytesToBase64(refNameHash(refName)))
-      return updates.some((u) => u.newOid.toLowerCase() === tip.toLowerCase()) ? [refName] : []
+      const hash = refNameHash(refName)
+      const [updates, { history }] = await Promise.all([readRefUpdates(sdk, parent, bytesToBase64(hash)), config])
+      return mergeBaseTips(updates, history, bytesToHex(hash)).historical.some((oid) => oid.toLowerCase() === tip.toLowerCase()) ? [refName] : []
     }),
   )
   return new Set(copied.flat())

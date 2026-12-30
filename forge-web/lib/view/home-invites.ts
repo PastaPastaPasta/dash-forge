@@ -61,7 +61,8 @@ export function inviteRepos(owned: readonly DiscoveredRepo[], me: string, max = 
 
 /** Whether the owner handled `consent` (dismissed it, or removed the member) since it was made. */
 export function inviteHandled(marks: InviteMarks, repoId: string, consent: ConsentRow): boolean {
-  return (marks[markKey(repoId, consent.identity)] ?? 0) >= consent.createdAt
+  const at = marks[markKey(repoId, consent.identity)]
+  return at !== undefined && at >= consent.createdAt
 }
 
 /** The consents of `repo` worth a row: not the owner's, recent, and not handled since they were made. */

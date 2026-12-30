@@ -291,7 +291,8 @@ export function ForkDialog({
   // Everything the parent offers is in the fork already.
   const nothing = intoId !== null && p !== null && writes === 0
   // An interrupted fork no press can finish: what else it wrote would be paid for and lead nowhere.
-  const stuck = check?.kind === 'resume' && (p?.unreferenceable.length ?? 0) > 0
+  // One not yet set up still is: nobody can push to it before its maintainer and config are there.
+  const stuck = check?.kind === 'resume' && !setup?.length && (p?.unreferenceable.length ?? 0) > 0
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
   const toCopy = copyTo ? copyable : []
   // Stored settings this tab cannot open: never fall back to by-reference without being asked.

@@ -34,12 +34,14 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   /** The parent, when it has the branch this fork lacks; `stuck`, for the owner: some of its packs have no copy a fork can point at. */
   const source = useAsync(
     async () => {
+      // The config is the last thing a new fork's set-up writes.
+      const setUp = home.config !== null
       const parent = await readForkParent(sdk!, home.repo)
       if (parent === null) return null
-      const [tip, plan] = await Promise.all([readTipToCopy(sdk!, parent, home.defaultBranch), mine ? readSyncManifests(sdk!, home.repo, parent).catch(() => null) : null])
+      const [tip, plan] = await Promise.all([readTipToCopy(sdk!, parent, home.defaultBranch), mine && setUp ? readSyncManifests(sdk!, home.repo, parent).catch(() => null) : null])
       return tip === null ? null : { parent, stuck: plan !== null && plan.unreferenceable.length > 0 }
     },
-    [ready, repoKey(home.repo), home.defaultBranch, mine],
+    [ready, repoKey(home.repo), home.defaultBranch, mine, home.config !== null],
     { enabled: ready && sdk !== null && isPublic },
   )
   // The run may still be going, in another tab or behind this page (the reader pressed Back).

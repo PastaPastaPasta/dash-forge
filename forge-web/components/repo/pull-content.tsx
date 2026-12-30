@@ -352,7 +352,7 @@ export function PullContent({
       const readNow = () => (refreshed.current ? loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: true }) : loadPullFirst(sdk!, home.repo, number, network))
       // The page's first read started with the repo's own; one that failed is made again.
       const loadOrTarget = () => (refreshed.current ? null : takePullAhead(home.repo, number, network))?.catch(readNow) ?? readNow()
-      const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal).catch(orKept)
+      const opened = (await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal).catch(orKept)) ?? kept
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
       if (opened !== null && isMembersOnlyTarget(opened)) {
         const t = await readTargetUntil(opened, loadOrTarget, replies.current, signal)
@@ -363,7 +363,7 @@ export function PullContent({
       let latest: PullThread | null = opened
       const load = async (): Promise<PullThread | null> => {
         if (signal.aborted) return latest
-        latest = await loadPullThread(sdk!, home.repo, number, network, { fresh: refreshed.current }).catch(orKept)
+        latest = (await loadPullThread(sdk!, home.repo, number, network, { fresh: refreshed.current }).catch(orKept)) ?? kept
         return latest
       }
       const first = opened
@@ -405,7 +405,7 @@ export function PullContent({
   shownRef.current = shown
   const threadRef = useRef<PullThread | null>(null)
   threadRef.current = data !== null && !isMembersOnlyTarget(data) ? data : null
-  // For a re-read nobody asked for: one that fails leaves the page as it is.
+  // For a re-read nobody asked for: one that fails, or finds nothing, leaves the page as it is.
   const keepShown = useCallback(() => {
     keep.current = threadRef.current === null ? null : { key: pullKey, thread: threadRef.current }
   }, [pullKey])

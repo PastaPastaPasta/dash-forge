@@ -253,6 +253,14 @@ describe('waiting to be added after accepting', () => {
     await flush(INVITES_POLL_MS)
     await flush(1_500 * 8)
     expect(opened.repos).toEqual(['R'])
+    // It arrives later: the repo opens again, once.
+    await flush(INVITES_POLL_MS)
+    expect(opened.repos).toEqual(['R'])
+    shareAt = 5_001
+    await flush(INVITES_POLL_MS * 2)
+    expect(opened.repos).toEqual(['R', 'R'])
+    await flush(INVITES_POLL_MAX_MS * 2)
+    expect(opened.repos).toEqual(['R', 'R'])
   })
 
   it('says nothing and marks nothing once the page is left while it waits for the key', async () => {
