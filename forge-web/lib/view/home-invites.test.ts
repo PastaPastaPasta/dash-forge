@@ -45,7 +45,7 @@ import {
   inviteRepos,
   loadInviteMarks,
   markInviteHandled,
-  readPendingInvites,
+  readJoinRequests, readPendingInvites,
   resetInviteCache,
 } from './home-invites'
 
@@ -147,6 +147,8 @@ describe('someone who agreed again after a removal', () => {
     chain.memberAt = NOW - 500
     expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], {}, NOW)).toEqual([])
     expect(await loadInviteMarks('testnet', 'ME')).toEqual({})
+    const mine = [{ id: 'A', ownerId: 'ME', name: 'a' }]
+    expect(await readJoinRequests(sdk, 'testnet', 'ME', mine, {}, NOW)).toEqual({ rows: [], read: new Set() })
     chain.members = {}
     expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], {}, NOW)).toHaveLength(1)
   })

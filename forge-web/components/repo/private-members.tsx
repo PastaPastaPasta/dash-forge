@@ -23,7 +23,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { plural, timeAgo } from '@/lib/view'
-import { ConsentMissingError, changeMemberRole, repoContractIds } from '@/lib/repo'
+import { ConsentMissingError, changeMemberRole, readMembershipsFresh, repoContractIds } from '@/lib/repo'
 import { ConsentCheck, CopyInviteButton, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { markInviteHandled } from '@/lib/view/home-invites'
 import { useDpnsName } from '@/hooks/use-dpns-name'
@@ -236,6 +236,12 @@ export function PrivateMembers({
     }
   }, [changing, identity, session, repo.forge, write.context])
 
+  // A change that failed after the maintainer role went (the key rotation, say) still took it away.
+  const reportIfLeft = async (member: string): Promise<void> => {
+    const rows = await readMembershipsFresh(sdk!, repo, network).catch(() => null)
+    if (rows !== null && !rows.some((m) => m.identity === member && m.role === 'maintainer')) onMaintainer?.(member, false)
+  }
+
   const locked = write.context === null
   const cannotRead = session.resolution.writeEpoch === null
 
@@ -427,6 +433,9 @@ export function PrivateMembers({
             })
             if (identity !== null) void markInviteHandled(network, identity, repo.repoId, leaving.member)
             if (leaving.role === 'maintainer') onMaintainer?.(leaving.member, false)
+          } catch (e) {
+            if (leaving.role === 'maintainer') await reportIfLeft(leaving.member)
+            throw e
           } finally {
             write.done()
           }
@@ -468,6 +477,9 @@ export function PrivateMembers({
             )
             setPicking(null)
             if (from === 'maintainer' || to === 'maintainer') onMaintainer?.(member, to === 'maintainer')
+          } catch (e) {
+            if (from === 'maintainer') await reportIfLeft(member)
+            throw e
           } finally {
             write.done()
           }

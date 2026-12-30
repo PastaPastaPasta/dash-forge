@@ -243,7 +243,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
     rereadQuietly()
   }, [newsAt, seenAt, rereadQuietly])
   useStaleWhenShown(rereadQuietly, ready)
-  useCountsFollow(home.repo, issueKey, data === null ? null : data.issue.state.open)
+  useCountsFollow(home.repo, issueKey, read === null ? null : isMembersOnlyTarget(read) ? read.open : read.issue.state.open)
 
   // Who may mirror: an imported item of theirs shows its original author and date (FG-6).
   const trust = useMirrorTrust(home.repo)

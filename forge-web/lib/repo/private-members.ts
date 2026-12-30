@@ -293,20 +293,27 @@ export function keyedRoleChangeCost(
 ): CostPreview {
   const swap = roleChangeCost(from, to)
   if (session === null || self === null || held === null) return swap
-  if (to === 'bot' && holdsMembersKey(from)) {
+  const postKey = to === 'bot' ? [postKeyLettersCost(1)] : []
+  if (from === 'maintainer') {
     try {
-      return sumPreviews([swap, rotationCost(planRotation(session, self, [member], forge, held)), postKeyLettersCost(1)])
+      const plan = planRotation(session, self, to === 'bot' ? [member] : [], forge, held, chainFrom(session, member, from))
+      return sumPreviews([swap, removalCost(session, self, member, from, plan), ...postKey])
     } catch {
       return swap
     }
   }
-  if (from === 'maintainer') {
+  if (to === 'bot' && holdsMembersKey(from)) {
     try {
-      const plan = planRotation(session, self, [], forge, held, chainFrom(session, member, from))
-      return sumPreviews([swap, removalCost(session, self, member, from, plan)])
+      return sumPreviews([swap, rotationCost(planRotation(session, self, [member], forge, held)), ...postKey])
     } catch {
       return swap
     }
+  }
+  // The key-aware add shares the key itself unless this signer already did.
+  if (to === 'maintainer') {
+    const epoch = session.resolution.writeEpoch
+    const shared = epoch !== null && ownWraps(session, decodeIdentifier(self), epoch).some((w) => bytesEqual(w.row.memberId, decodeIdentifier(member)))
+    return shared ? swap : sumPreviews([swap, previewCreate('repoKey')])
   }
   if (from === 'bot' && holdsMembersKey(to)) return sumPreviews([swap, previewCreate('repoKey')])
   return swap
@@ -1186,6 +1193,17 @@ async function wrapForMember(c: PrivateWriteContext, session: PrivateSession, me
 export async function hasUsableEncryptionKey(sdk: EvoSDK, forge: EncKeyContracts, id: string): Promise<boolean> {
   const keys = await fetchIdentityKeys(sdk, id)
   return keys !== null && usableEncryptionKey(keys, forge.core, forge.user) !== null
+}
+
+/**
+ * Share the write epoch's key with `memberId`, listed in a role that holds it. Never a silent no-op
+ * for a node that still lists them otherwise; one with no encryption key yet gets it from the repair
+ * check once they add one.
+ */
+export async function shareKeyWith(c: PrivateWriteContext, memberId: string, role: Role, intent: string): Promise<void> {
+  await waitForMembers(c, (rows) => holds(rows, memberId, role))
+  if (!(await hasUsableEncryptionKey(c.sdk, c.repo.forge, memberId))) return
+  await withFreshSession(c, (session) => wrapForMember(c, session, memberId, intent))
 }
 
 /** Refuse (E306) a member who has no encryption key to share a private repo's key with. */

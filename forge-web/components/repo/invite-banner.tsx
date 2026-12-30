@@ -370,6 +370,11 @@ export function Invitations({
     [ready, network, identity ?? '', repo.repoId, memberKey, pending.map((c) => `${c.identity}:${c.createdAt}`).join(',')],
     { enabled: ready && sdk !== null && pending.length > 0 },
   )
+  // Asked again after each read of the consents: a key share that could not be read is told apart then.
+  const { reload: resettle } = settledBefore
+  useEffect(() => {
+    if (consents.data !== null) resettle()
+  }, [consents.data, resettle])
   const handled = pending.filter((c) => c.identity !== focus && settledBefore.data?.has(c.identity) === true)
   const waiting = settledBefore.settled ? pending.filter((c) => !handled.includes(c)) : []
   const rows = (list: readonly ConsentRow[]): JSX.Element[] =>

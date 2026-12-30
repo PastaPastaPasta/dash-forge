@@ -85,6 +85,15 @@ describe('accessAnswered', () => {
     expect(chain.mineReads).toBe(reads)
   })
 
+  it('keeps looking while the subscriptions hold the repo from before I agreed', async () => {
+    await awaitAccess('testnet', 'ME', 'NEW', NOW + 10)
+    const before = subs({ repos: [{ repo: { ...repo, id: 'NEW', ownerId: 'O' }, reason: 'writer' }] })
+    expect(await ask(before)).toBe(false)
+    chain.mine = ['NEW']
+    expect(await ask(before)).toBe(true)
+    expect(await ask({ ...before, at: NOW + 20 })).toBe(false)
+  })
+
   it('stops looking after a week, and forgets on sign-out', async () => {
     await awaitAccess('testnet', 'ME', 'OLD', NOW - BACKFILL_MS - 1)
     expect(await ask(subs())).toBe(false)

@@ -1991,8 +1991,7 @@ export async function changeMemberRole(
     const held = holdsMembersKey(from)
     const holdsNow = holdsMembersKey(to)
     // Between roles that hold the members key, they keep it; to one that does not (Bot), it
-    // rotates away from them; to one that does from one that did not, it is shared with them (the
-    // repair check's wrap). A new bot gets its key for members-only posts instead: from the
+    // rotates away from them; to one that does from one that did not, it is shared with them. A new bot gets its key for members-only posts instead: from the
     // rotation when it sees their Bot row, else from the missing-keys path (never a second letter).
     let sent = false
     if (held && !holdsNow) {
@@ -2000,11 +1999,7 @@ export async function changeMemberRole(
         if (s.kind === 'postKeys' && s.sent.sent.includes(memberId)) sent = true
       }, [{ identity: memberId, role: from }])
     }
-    if (!held && holdsNow) {
-      // The repair check shares the key with the members it lists: wait until it lists them as this.
-      await keyed.flows.waitForMembers(keyed.c, (rows) => keyed.flows.holds(rows, memberId, to))
-      await keyed.flows.runRepair(keyed.c, `${base}:share`)
-    }
+    if (!held && holdsNow) await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`)
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)
   }
   return granted

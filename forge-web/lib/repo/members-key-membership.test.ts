@@ -58,8 +58,8 @@ vi.mock('./private-members', () => ({
   requireEncryptionKey: vi.fn(async () => {
     if (!hasKey) throw new Error('has no encryption key yet')
   }),
-  runRepair: vi.fn(async () => {
-    flows.push('repair')
+  shareKeyWith: vi.fn(async (_c: unknown, id: string, role: string) => {
+    flows.push(`share:${role}:${id}`)
   }),
   rotateRepoKey: vi.fn(async (_c: unknown, exclude: string[]) => {
     flows.push(`rotate-excluding:${exclude.join(',')}`)
@@ -227,7 +227,7 @@ describe('a role change in a private repo', () => {
     hasKey = true
     await changeMemberRole(sdk, auth, PRIVATE, BOB, 'bot', 'writer', 'p5', ops)
     expect(created).toEqual(['delete', 'writer'])
-    expect(flows).toEqual(['wait', 'repair'])
+    expect(flows).toEqual([`share:writer:${BOB}`])
   })
 })
 

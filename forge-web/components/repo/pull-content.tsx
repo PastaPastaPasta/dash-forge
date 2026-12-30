@@ -402,7 +402,7 @@ export function PullContent({
   // Merged, closed or answered in another tab, or while this one was in the background: read it
   // again, so a stale page never offers a Merge that is already done.
   const shown = data !== null && !isMembersOnlyTarget(data) ? standingOf(data.pull.state) : null
-  useCountsFollow(home.repo, pullKey, data !== null && !isMembersOnlyTarget(data) ? data.pull.state.open : null)
+  useCountsFollow(home.repo, pullKey, data === null ? null : isMembersOnlyTarget(data) ? data.open : data.pull.state.open)
   const shownRef = useRef(shown)
   shownRef.current = shown
   const threadRef = useRef<PullThread | null>(null)

@@ -68,14 +68,14 @@ export async function awaitAccess(network: Network, me: string, repoId: string, 
 
 /**
  * Whether a repo I accepted here ({@link awaitAccess}) has added me since `subs` were computed, so
- * they need computing again. One that `subs` holds, or older than {@link BACKFILL_MS}, is let go.
+ * they need computing again. One that `subs` read since hold, or older than {@link BACKFILL_MS}, is let go.
  */
 export async function accessAnswered(sdk: EvoSDK, network: Network, forge: ForgeIds, me: string, subs: Subscriptions | undefined, now = Date.now()): Promise<boolean> {
   const key = awaitingKey(network, me)
   const awaiting = await idbGet<Awaiting>('inbox', key)
   if (awaiting === undefined) return false
   const known = new Set([...(subs?.repos ?? []).filter((r) => r.reason !== 'watched' && r.reason !== 'starred').map((r) => r.repo.id), ...(subs?.grants ?? []).map((g) => g.repo.id)])
-  const over = Object.entries(awaiting).filter(([id, at]) => known.has(id) || at < now - BACKFILL_MS)
+  const over = Object.entries(awaiting).filter(([id, at]) => (known.has(id) && (subs?.at ?? 0) > at) || at < now - BACKFILL_MS)
   if (over.length > 0) {
     await idbUpdate<Awaiting>('inbox', key, (current) => {
       const left = Object.entries(current ?? {}).filter(([id, at]) => !over.some(([o, t]) => o === id && t === at))

@@ -274,6 +274,8 @@ describe('inbox state', () => {
   it('drops the oldest read items first when over the cap', () => {
     expect(itemsToDrop([item('new', 3), item('oldRead', 1, true), item('oldUnread', 0)], 2)).toEqual(['oldRead'])
     expect(itemsToDrop([item('a', 1)], 2)).toEqual([])
+    // a read "ready to join" stays past older ones: dropped, the next poll would tell it again
+    expect(itemsToDrop([{ ...item('join', 3, true), joins: true }, item('oldUnread', 0)], 1)).toEqual(['oldUnread'])
   })
 })
 

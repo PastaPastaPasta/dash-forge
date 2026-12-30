@@ -753,6 +753,12 @@ describe("a bot's members-only posts (§23)", () => {
     expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE, 4).credits).toBe(swap + rotation + postKeyLettersCost(1).credits)
     expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'bot', 'writer', FORGE, 4).credits).toBe(roleChangeCost('bot', 'writer').credits + previewCreate('repoKey').credits)
     expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'reader', FORGE, 4).credits).toBe(roleChangeCost('writer', 'reader').credits)
+    // to Maintain: the key is shared by this signer unless they already did
+    const shared = s.wraps.some((x) => b58(x.row.owner) === b58(ALICE) && b58(x.row.memberId) === b58(CAROL) && x.row.epoch === s.resolution.writeEpoch)
+    const unshared = { ...s, wraps: [] }
+    expect(shared).toBe(true)
+    expect(keyedRoleChangeCost(s, b58(ALICE), b58(CAROL), 'writer', 'maintainer', FORGE, 4).credits).toBe(roleChangeCost('writer', 'maintainer').credits)
+    expect(keyedRoleChangeCost(unshared, b58(ALICE), b58(CAROL), 'writer', 'maintainer', FORGE, 4).credits).toBe(roleChangeCost('writer', 'maintainer').credits + previewCreate('repoKey').credits)
     // nothing to plan with: the swap alone
     expect(keyedRoleChangeCost(null, b58(ALICE), b58(CAROL), 'writer', 'bot', FORGE, 4).credits).toBe(swap)
   })

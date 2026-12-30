@@ -134,15 +134,20 @@ export function answeredConsents(members: readonly Pick<Membership, 'identity' |
   return consents.filter((c) => members.some((m) => m.identity === c.identity && m.createdAt >= c.createdAt))
 }
 
-/** Who agreed to join `repo` and waits to be added; those since added (or added and removed) are marked handled here. */
-async function waitingIn(sdk: EvoSDK, network: Network, me: string, repo: RepoRef, consents: readonly ConsentRow[], marks: InviteMarks, now: number): Promise<ConsentRow[]> {
+/**
+ * Who agreed to join `repo` and waits to be added; those since added (or added
+ * and removed) are marked handled here. Not `sure` when one still shows as the member they were
+ * before they agreed again.
+ */
+async function waitingIn(sdk: EvoSDK, network: Network, me: string, repo: RepoRef, consents: readonly ConsentRow[], marks: InviteMarks, now: number): Promise<{ readonly waiting: ConsentRow[]; readonly sure: boolean }> {
   const fresh = freshConsents({ key: repo.repoId, ownerId: repo.ownerId }, consents, marks, now)
-  if (fresh.length === 0) return []
+  if (fresh.length === 0) return { waiting: [], sure: true }
   const members = await readMembershipsCached(sdk, repo, network)
   const out = fresh.filter((c) => !members.some((m) => m.identity === c.identity))
   const removed = await removedSince(sdk, repo, out)
-  await markConsentsHandled(network, me, repo.repoId, [...answeredConsents(members, fresh), ...removed])
-  return out.filter((c) => !removed.includes(c))
+  const answered = answeredConsents(members, fresh)
+  await markConsentsHandled(network, me, repo.repoId, [...answered, ...removed])
+  return { waiting: out.filter((c) => !removed.includes(c)), sure: answered.length + out.length === fresh.length }
 }
 
 /**
@@ -164,7 +169,7 @@ export async function readPendingInvites(
   const per = await Promise.all(
     [...refs].map(async ([repo, ref]): Promise<PendingInviteRow[]> => {
       try {
-        const waiting = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
+        const { waiting } = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
         return waiting.map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
       } catch {
         return []
@@ -205,8 +210,8 @@ export async function readJoinRequests(
   const per = await Promise.all(
     [...refs].map(async ([repo, ref]): Promise<JoinRequest[]> => {
       try {
-        const waiting = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
-        read.add(repo.id)
+        const { waiting, sure } = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
+        if (sure) read.add(repo.id)
         return waiting.map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
       } catch {
         return []

@@ -6,7 +6,7 @@ import { STALE_AFTER_HIDDEN_MS } from '@/lib/view/pull-changed'
 
 /** Call `reread` each time the tab is shown again after {@link STALE_AFTER_HIDDEN_MS} in the background; returns the stop. */
 export function onShownAgain(reread: () => void): () => void {
-  let hiddenAt: number | null = null
+  let hiddenAt: number | null = document.visibilityState === 'hidden' ? Date.now() : null
   const onVisibility = (): void => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now()

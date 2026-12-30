@@ -45,7 +45,12 @@ export function usePrivateTitles(threads: readonly InboxThread[]): readonly Inbo
     const forge = NETWORKS[network].v2
     if (!open || identity === null || !ready || sdk === null || forge === null) return
     const now = Date.now()
-    const wants = titleWants(threads, (key) => titles.has(prefix + key) || now - (triedAt.get(prefix + key) ?? -Infinity) < RETRY_MS)
+    const newest = new Map(threads.map((t) => [t.key, t.items[0]?.at ?? 0]))
+    // One known is read again after newer activity: it may have been renamed.
+    const wants = titleWants(threads, (key) => {
+      const tried = triedAt.get(prefix + key) ?? -Infinity
+      return now - tried < RETRY_MS || (titles.has(prefix + key) && tried >= (newest.get(key) ?? 0))
+    })
     for (const want of wants) {
       const keys = [...want.issues.map((n) => ['issue', n] as const), ...want.pulls.map((n) => ['pull', n] as const)]
       for (const [kind, n] of keys) triedAt.set(prefix + threadKeyOf(want.repo.id, kind, n), now)

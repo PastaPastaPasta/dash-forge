@@ -235,6 +235,8 @@ export interface ThreadSub {
   readonly reasons?: readonly ThreadReason[]
   /** When I joined the thread (the earliest reason): activity before it is not news to me. */
   readonly since: number
+  /** My newest comment there, once I made one (an earlier build stored none). */
+  readonly activeAt?: number
   /** The PR's author, not a member, asked me for a review (an `authorEvent`): its author events are read. */
   readonly viaAuthor?: boolean
   /** Its writer (an earlier build stored none): whose thread a hide is about. */
@@ -444,7 +446,7 @@ function activeThreads(feeds: readonly Feed[], items: readonly InboxItem[], now:
   for (const i of items) if (i.target) lastAt.set(threadKey(i), Math.max(lastAt.get(threadKey(i)) ?? 0, i.at))
   return new Set(
     feeds
-      .flatMap((f) => (f.kind === 'comments' ? [{ id: f.thread.id, at: Math.max(f.thread.since, lastAt.get(threadKeyOf(f.thread.repo.id, f.thread.kind, f.thread.number)) ?? 0) }] : []))
+      .flatMap((f) => (f.kind === 'comments' ? [{ id: f.thread.id, at: Math.max(f.thread.since, f.thread.activeAt ?? 0, lastAt.get(threadKeyOf(f.thread.repo.id, f.thread.kind, f.thread.number)) ?? 0) }] : []))
       .filter((t) => t.at >= now - ACTIVE_THREAD_MS)
       .sort((a, b) => b.at - a.at)
       .slice(0, PRIORITY_THREADS)
@@ -1154,6 +1156,8 @@ export async function computeSubscriptions(
   for (const c of commentedTargets) {
     const t = commentedRows.get(c.targetId)
     follow(t, t ? repoById.get(t.repoId) : undefined, 'commented', c.firstAt)
+    const sub = byThread.get(c.targetId)
+    if (sub) byThread.set(c.targetId, { ...sub, activeAt: c.lastAt })
   }
   // Assigned, asked to review (QW2-009): the assignment or request itself is news, so the thread
   // is followed from just before it.
@@ -1377,10 +1381,13 @@ export async function markRead(network: Network, me: string, ids?: readonly stri
   }
 }
 
-/** Which items to drop to stay within `max`: the oldest read ones, then the oldest. */
+/**
+ * Which items to drop to stay within `max`: the oldest read ones, then the oldest. A read "ready to
+ * join" goes by age: dropped before older ones, the next poll would find it new.
+ */
 export function itemsToDrop(items: readonly InboxItem[], max = MAX_ITEMS): string[] {
   if (items.length <= max) return []
-  const oldestFirst = [...items].sort((a, b) => Number(b.read) - Number(a.read) || a.at - b.at)
+  const oldestFirst = [...items].sort((a, b) => Number(b.read && b.joins !== true) - Number(a.read && a.joins !== true) || a.at - b.at)
   return oldestFirst.slice(0, items.length - max).map((i) => i.id)
 }
 

@@ -224,6 +224,8 @@ export interface CommentedTarget {
   readonly targetId: string
   readonly repoId: string
   readonly firstAt: number
+  /** My newest comment there. */
+  readonly lastAt: number
 }
 
 /** The threads of my newest comments (`comment.author`, `$createdAt` descending). */
@@ -241,9 +243,8 @@ export async function listMyCommentTargets(sdk: EvoSDK, forge: ForgeIds, me: str
   const byTarget = new Map<string, CommentedTarget>()
   for (const d of docs) {
     const prev = byTarget.get(d.targetId)
-    if (prev === undefined || d.$createdAt < prev.firstAt) {
-      byTarget.set(d.targetId, { targetId: d.targetId, repoId: d.repoId, firstAt: d.$createdAt })
-    }
+    const [firstAt, lastAt] = [Math.min(prev?.firstAt ?? d.$createdAt, d.$createdAt), Math.max(prev?.lastAt ?? d.$createdAt, d.$createdAt)]
+    byTarget.set(d.targetId, { targetId: d.targetId, repoId: d.repoId, firstAt, lastAt })
   }
   return [...byTarget.values()]
 }
