@@ -46,6 +46,7 @@ import { DOC, EVENT_KIND_BY_INT } from '../repo/contract'
 import { contractHasIndex, contractHasProperty } from '../repo/contract-shape'
 import type { Event } from '../rules'
 import { hiddenItems } from '../rules/moderation'
+import { ROLE_LABEL } from '../rules/roles'
 import { EVENT_AS_MAINTAINER } from '../repo/moderation-fold'
 import { contractOf } from '../repo/source'
 import { isLegalRefName, refNameHashMatches } from '../rules/oid'
@@ -177,6 +178,27 @@ export type RepoReason = 'owner' | 'maintainer' | 'writer' | 'triage' | 'reader'
 export interface RepoSub {
   readonly repo: RepoLite
   readonly reason: RepoReason
+  /** A repo I belong to: when I was given my role there, and by whom (an earlier build stored none). */
+  readonly added?: { readonly at: number; readonly by: string }
+}
+
+/** A repo's "gave you access" thread key ({@link threadKey}). */
+export function accessThreadKey(repoId: string): string {
+  return `${repoId}:access`
+}
+
+/**
+ * "@owner gave you Write access" for each repo of `subs` that made me a member, or changed my role,
+ * within the last {@link BACKFILL_MS} and was not said yet (`said`: by repo id, the time of the last
+ * one). Nothing on chain addresses an invitee, so this is how they learn they were added.
+ */
+export function accessItems(subs: Subscriptions, me: string, said: Readonly<Record<string, number>>, now: number): InboxItem[] {
+  return subs.repos.flatMap(({ repo, reason, added }) => {
+    if (added === undefined || reason === 'owner' || reason === 'watched' || reason === 'starred') return []
+    if (added.by === me || added.at < now - BACKFILL_MS || (said[repo.id] ?? 0) >= added.at) return []
+    const what = reason === 'bot' ? 'added you as a bot' : `gave you ${ROLE_LABEL[reason]} access`
+    return [{ id: `access:${repo.id}:${added.at}`, kind: 'access' as const, repo, what, actor: added.by, at: added.at, read: false }]
+  })
 }
 
 /**
@@ -250,7 +272,7 @@ export interface InboxPrefs {
 
 export const DEFAULT_PREFS: InboxPrefs = { stars: false, pushes: false }
 
-export type ItemKind = 'issue' | 'pull' | 'comment' | 'state' | 'review' | 'push' | 'madePublic' | 'repoPublic'
+export type ItemKind = 'issue' | 'pull' | 'comment' | 'state' | 'review' | 'push' | 'madePublic' | 'repoPublic' | 'access'
 
 /**
  * Why an item reached me beyond following its thread or repo (QW2-056); `author`: a review on a
@@ -1009,14 +1031,14 @@ export async function computeSubscriptions(
 
   const repoSubs: RepoSub[] = []
   const seen = new Set<string>()
-  const addRepo = (repo: RepoLite, reason: RepoReason): void => {
+  const addRepo = (repo: RepoLite, reason: RepoReason, added?: RepoSub['added']): void => {
     if (seen.has(repo.id)) return
     seen.add(repo.id)
-    repoSubs.push({ repo, reason })
+    repoSubs.push({ repo, reason, ...(added !== undefined ? { added } : {}) })
   }
   const mine = ok(owned, { owned: [], member: [] })
   for (const r of mine.owned) addRepo(repoLite(r), 'owner')
-  for (const r of mine.member) addRepo(repoLite(r), r.role ?? 'writer')
+  for (const r of mine.member) addRepo(repoLite(r), r.role ?? 'writer', r.added)
   const starIds = ok(starred, EMPTY_PAGE).rows.filter((id) => !seen.has(id))
   const watchIds = ok(watching, EMPTY_PAGE).rows.filter((id) => !seen.has(id))
   const commentedTargets = ok(commented, [])
@@ -1603,6 +1625,12 @@ export async function pollOnce(
       }
     }
   }
+  const said = (await idbGet<Record<string, number>>('inbox', `${p}access`)) ?? {}
+  const access = accessItems(subs, me, said, now)
+  if (access.length > 0) {
+    await store(access)
+    if (!stopped()) await idbPut('inbox', `${p}access`, { ...said, ...Object.fromEntries(access.map((i) => [i.repo.id, i.at])) })
+  }
   for (const f of round) {
     // A repo checked once for having been made public, with no cursor: its verdict is kept.
     if (f.kind === 'repoPublic') {
@@ -1841,9 +1869,10 @@ export function threadKeyOf(repoId: string, kind: 'issue' | 'pull', number: numb
   return `${repoId}:${kind}:${number}`
 }
 
-/** The thread an item belongs to (a repo's being made public is its own, apart from its pushes). */
+/** The thread an item belongs to (a repo's being made public, or adding me, is its own, apart from its pushes). */
 export function threadKey(item: InboxItem): string {
   if (item.target) return threadKeyOf(item.repo.id, item.target.kind, item.target.number)
+  if (item.kind === 'access') return accessThreadKey(item.repo.id)
   return item.kind === 'repoPublic' ? `${item.repo.id}:repoPublic` : `${item.repo.id}:push`
 }
 

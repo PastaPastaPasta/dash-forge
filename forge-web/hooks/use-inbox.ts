@@ -294,6 +294,15 @@ export function useInboxActions(): {
 }
 
 /**
+ * When someone else last did something in this thread, as the inbox knows it (chain time), or null:
+ * later than what the thread's page shows, the page is behind.
+ */
+export function useThreadNewsAt(repoId: string, kind: 'issue' | 'pull', number: number): number | null {
+  const key = threadKeyOf(repoId, kind, number)
+  return useInboxStore((s) => s.items.reduce<number | null>((at, i) => (threadKey(i) === key && i.at > (at ?? 0) ? i.at : at), null))
+}
+
+/**
  * An issue or PR page read for the signed-in identity: its thread's notifications up to `seenAt`
  * (the chain time of the newest document the page's read showed, `threadSeenAt`; null while
  * loading) are read, here and when a later poll finds them, so the bell drops at once. A newer read

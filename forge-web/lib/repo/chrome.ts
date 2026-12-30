@@ -36,7 +36,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { DEFAULT_NETWORK, NETWORKS, type Network } from '../constants'
 import type { ForgeIds } from '../deployments'
-import { compositeOf, countsAt, docsAt, queryComposite, type CompositeSub } from '../sdk/composite'
+import { compositeOf, countsAt, docsAt, queryComposite, type CompositeResult, type CompositeSub } from '../sdk/composite'
 import { base64ToHex, queryAllDocuments, shareInFlight, type PlainDocument, type WhereClause } from '../sdk'
 import { DOC, type RepoRef } from './contract'
 import { membersGeneration, membershipsFromDocs, seedMemberships } from './members'
@@ -122,8 +122,8 @@ export interface RepoChrome {
   readonly doc: RepoDoc
   /** Proven by the count tree (a repo nobody starred counts 0). */
   readonly starCount: number
-  /** The owner's DPNS `domain` documents (for the name cache; empty: proven nameless). */
-  readonly ownerDomains: readonly PlainDocument[]
+  /** The owner's DPNS `domain` documents (for the name cache; empty: proven nameless), or null when this read did not ask. */
+  readonly ownerDomains: readonly PlainDocument[] | null
   /**
    * The timelines, read on only as far as a reader asks (public repos; a private repo's are read
    * through its session).
@@ -198,9 +198,10 @@ function mergeRows(known: readonly PlainDocument[], fresh: readonly PlainDocumen
 /**
  * The composite's sub-queries. Order matters: the results are read back by index
  * ({@link SUB}). `known`: the rows already held, so each timeline asks only for its delta.
+ * `source`: the sub-query that holds the repo, when it is not the page.
  */
-function chromeSubs(forge: ForgeIds, network: Network, known: RepoTimelines | undefined): CompositeSub[] {
-  const bind = { sourceProperty: '$id', field: 'repoId' }
+function chromeSubs(forge: ForgeIds, network: Network, known: RepoTimelines | undefined, source?: number): CompositeSub[] {
+  const bind = { ...(source === undefined ? {} : { source }), sourceProperty: '$id', field: 'repoId' }
   const ordered = (field: string) => [['repoId', 'asc'], [field, 'asc']] as const
   const timeline = (type: TimelineType): CompositeSub => ({
     dataContractId: forge.core,
@@ -502,6 +503,59 @@ export function readRepoChromeById(
   return shareInFlight(chromeInFlight, `${key}#${repoId}@${generation}`, read)
 }
 
+/** The repo named `name` of the identity a page of DPNS `domain` documents names: a composite's first sub-query. */
+export function repoOfDomainSub(forge: ForgeIds, name: string): CompositeSub {
+  return {
+    dataContractId: forge.core,
+    documentType: DOC.repo,
+    bind: { sourceProperty: 'records.identity', field: '$ownerId' },
+    // A lookup takes no `==` beside its bound field: the first name from `name` on is it, or the owner has none.
+    where: [['name', '>=', name]],
+    orderBy: [
+      ['$ownerId', 'asc'],
+      ['name', 'asc'],
+    ],
+    limit: 1,
+  }
+}
+
+/** The DPNS `domain` document of `<label>.dash`, as a composite's page (`label` homograph-safe). */
+export function domainPage(network: Network, label: string): { readonly dataContractId: string; readonly documentTypeName: string; readonly where: WhereClause[] } {
+  return {
+    dataContractId: NETWORKS[network].dpnsContractId,
+    documentTypeName: 'domain',
+    where: [
+      ['normalizedParentDomainName', '==', 'dash'],
+      ['normalizedLabel', '==', label],
+    ],
+  }
+}
+
+/**
+ * {@link readRepoChrome} for an owner known only as the DPNS name `<label>.dash`: the name, its
+ * identity's repo and that repo's chrome in ONE request, where resolving the name first costs a
+ * trip of its own. A guess like a remembered owner's: the caller keeps it only when the name
+ * resolves to the same identity. Null when the name has no such repo; throws when the node refuses
+ * the composition (never answered with plain queries: the caller reads the plain way).
+ */
+export function readRepoChromeByLabel(sdk: EvoSDK, forge: ForgeIds, label: string, name: string, network: Network = DEFAULT_NETWORK): Promise<RepoChrome | null> {
+  const generations = new Map(writeGenerations)
+  return shareInFlight(chromeInFlight, `${forge.core}:~${label}:${name}`, async () => {
+    const started = Date.now()
+    const membersAtStart = membersGeneration()
+    // Ten sub-queries at most, so the owner's other names are the caller's to read.
+    const q = compositeOf(domainPage(network, label), 1, [repoOfDomainSub(forge, name), ...chromeSubs(forge, network, undefined, 0).slice(0, SUB.domain)])
+    const res = await queryComposite(sdk, q, { plainFallback: false })
+    const raw = docsAt(res, 0)[0]
+    if (raw === undefined) return null
+    const doc = toRepoDoc(raw)
+    if (doc.name !== name) return null
+    noteRepoDoc(forge, doc)
+    const key = keyOf(forge, doc.ownerId, name)
+    return chromeFrom(sdk, forge, network, doc, { page: [raw], subs: res.subs.slice(1) }, { started, membersAtStart, known: undefined, key, generation: generations.get(key) ?? 0 })
+  })
+}
+
 async function readChrome(
   sdk: EvoSDK,
   key: string,
@@ -536,6 +590,28 @@ async function readChrome(
     if (store.get(key) === held) store.delete(key)
     return readChrome(sdk, key, forge, ownerId, name, network)
   }
+  // Kept under the repo's name: a pinned repo read under a name it no longer has goes under the
+  // one it has now (the store is keyed by name), where a code page after the home looks for it,
+  // checked against that name's write generation as of this read's start.
+  const keepKey = repoId === undefined || doc.name === name ? key : keyOf(forge, ownerId, doc.name)
+  const keepGeneration = keepKey === key ? generation : (generationsAtStart?.get(keepKey) ?? 0)
+  return chromeFrom(sdk, forge, network, doc, res, { started, membersAtStart, known, key: keepKey, generation: keepGeneration })
+}
+
+/** What a chrome read was issued with, for what it seeds and the store it goes to. */
+interface ChromeIssue {
+  readonly started: number
+  readonly membersAtStart: number
+  readonly known: RepoTimelines | undefined
+  /** Where the store keeps it, and that address's write generation when the read was issued. */
+  readonly key: string
+  readonly generation: number
+}
+
+/** The chrome of the repo `doc` from a composite's answers ({@link SUB}), its counts and members seeded. */
+function chromeFrom(sdk: EvoSDK, forge: ForgeIds, network: Network, doc: RepoDoc, res: CompositeResult, issue: ChromeIssue): RepoChrome {
+  const { started, membersAtStart, known, key, generation } = issue
+  const repo = repoRefOf(forge, doc)
   const count = (i: number): number => countsAt(res, i)?.get(repo.repoId) ?? 0
 
   seedTargetCounts(forge, repo.repoId, { issues: count(SUB.issue), pulls: count(SUB.patch) }, started)
@@ -549,14 +625,9 @@ async function readChrome(
     read = chromeTimelines(sdk, repo, known, TIMELINE_TYPES.map((_, i) => docsAt(res, SUB.timeline + i)))
     // A read issued before this tab's write to the repo still answers its own caller, but is not
     // kept: the next reader must not take it for a read made after the write.
-    // Kept under the repo's name: a pinned repo read under a name it no longer has goes under the
-    // one it has now (the store is keyed by name), where a code page after the home looks for it,
-    // checked against that name's write generation as of this read's start.
-    const keepKey = repoId === undefined || doc.name === name ? key : keyOf(forge, ownerId, doc.name)
-    const keepGeneration = keepKey === key ? generation : (generationsAtStart?.get(keepKey) ?? 0)
-    if (keepGeneration === generationOf(keepKey)) remember(keepKey, { repoId: repo.repoId, at: started, generation: keepGeneration }, read)
+    if (generation === generationOf(key)) remember(key, { repoId: repo.repoId, at: started, generation }, read)
   }
-  return { repo, doc, starCount: count(SUB.star), ownerDomains: docsAt(res, SUB.domain), read }
+  return { repo, doc, starCount: count(SUB.star), ownerDomains: res.subs[SUB.domain] === undefined ? null : docsAt(res, SUB.domain), read }
 }
 
 /** A composite answered by plain queries: logged, and counted for {@link chromeFallbacks}. */

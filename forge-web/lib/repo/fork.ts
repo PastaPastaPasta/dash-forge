@@ -49,7 +49,7 @@ import { DOC, type RepoRef } from './contract'
 import { readRepoPackManifests, type PackManifest } from './packs'
 import { MANIFEST_MAX_URIS, MANIFEST_URI_MAX_LEN } from '../constants'
 import { manifestUrisProblem, refNameHash, writePackManifest, writeRefUpdate, type PackManifestInput } from './push'
-import { readRefs, resolveRefByHash, type ResolvedRef } from './refs'
+import { readRefUpdates, readRefs, resolveRefByHash, type ResolvedRef } from './refs'
 import { readRepoById, toRepoDoc, repoRefOf, type RepoDoc } from './resolveRepo'
 import { createRepo, findMembership, normalizeRepoName } from './writes'
 
@@ -261,6 +261,21 @@ export async function readSyncTarget(sdk: EvoSDK, parent: RepoRef): Promise<{ re
 async function branchTip(sdk: EvoSDK, repo: RepoRef, branch: string, history: ConfigBundle['history']): Promise<string | null> {
   const ref = await resolveRefByHash(sdk, repo, bytesToBase64(refNameHash(`refs/heads/${branch}`)), history)
   return ref === null ? null : refTip(ref)
+}
+
+/**
+ * The branches of `pushes` that still stand where a fork's copy put them: `parent`'s branch of that
+ * name is, or once was, at the same tip. The forker signed the copy, so nothing else tells it from
+ * a push of their own. Two reads per branch.
+ */
+export async function copiedFromParent(sdk: EvoSDK, parent: RepoRef, pushes: readonly { readonly refName: string; readonly tip: string }[]): Promise<ReadonlySet<string>> {
+  const copied = await Promise.all(
+    pushes.map(async ({ refName, tip }) => {
+      const updates = await readRefUpdates(sdk, parent, bytesToBase64(refNameHash(refName)))
+      return updates.some((u) => u.newOid.toLowerCase() === tip.toLowerCase()) ? [refName] : []
+    }),
+  )
+  return new Set(copied.flat())
 }
 
 /** Where `branch` of `repo` points, or null (no such branch). */

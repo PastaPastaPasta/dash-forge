@@ -22,7 +22,7 @@
 
 import { Ticked } from '@/components/ui/ticked'
 import { checkoutCommand, prMergeCommand } from '@/lib/view/repo-commands'
-import { takePullAhead } from '@/lib/view/pull-ahead'
+import { loadPullFirst, takePullAhead } from '@/lib/view/pull-ahead'
 import { aliasedReader } from '@/lib/view/blind-reader'
 import { membersLane } from '@/lib/repo'
 import { blindBook } from '@/lib/repo/members-blinds'
@@ -155,7 +155,7 @@ import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/vi
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
-import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { useMarkThreadSeen, useThreadNewsAt } from '@/hooks/use-inbox'
 import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useHeadProbe } from '@/hooks/use-head-probe'
 import { useIntent } from '@/hooks/use-intent'
@@ -339,7 +339,7 @@ export function PullContent({
       const remote = otherTab.current
       otherTab.current = null
       const want = [...expectations.current, ...(draftPlan ? [draftPlan.want] : []), ...(remote ? [remote] : [])]
-      const readNow = () => loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: refreshed.current })
+      const readNow = () => (refreshed.current ? loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: true }) : loadPullFirst(sdk!, home.repo, number, network))
       // The page's first read started with the repo's own; one that failed is made again.
       const loadOrTarget = () => (refreshed.current ? null : takePullAhead(home.repo, number, network))?.catch(readNow) ?? readNow()
       const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
@@ -374,7 +374,8 @@ export function PullContent({
     { enabled: ready && sdk !== null && Number.isFinite(number) },
   )
   // Read here: its notifications are read too.
-  useMarkThreadSeen(home.repo.repoId, 'pull', number, useMemo(() => threadSeenAt(data), [data]))
+  const seenAt = useMemo(() => threadSeenAt(data), [data])
+  useMarkThreadSeen(home.repo.repoId, 'pull', number, seenAt)
   const refresh = useCallback(
     (want?: (t: PullThread) => boolean, wait?: { attempts: number; delayMs: number; backoff: number; maxDelayMs: number }) => {
       if (want) expectations.current.push(want)
@@ -416,6 +417,17 @@ export function PullContent({
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [ready, network, home.repo.repoId, number, reload])
+  // The inbox found something newer in this PR than the page shows (a review, a merge): read it
+  // again, once per item, waiting for a node that has it.
+  const newsAt = useThreadNewsAt(home.repo.repoId, 'pull', number)
+  const newsRead = useRef(0)
+  useEffect(() => {
+    if (newsAt === null || seenAt === null || newsAt <= seenAt || newsAt <= newsRead.current) return
+    newsRead.current = newsAt
+    refreshed.current = true
+    otherTab.current = (t) => (threadSeenAt(t) ?? 0) >= newsAt
+    reload()
+  }, [newsAt, seenAt, reload])
   // "Refresh" on the draft-still-landing note: wait for the mark again (bounded).
   const retryDraft = useCallback(() => {
     draftGate.retry()
@@ -859,7 +871,10 @@ function PullPage({
   const approvalsCard =
     thread.approvals !== null &&
     !nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author })
-  const authorNextTone = nextStepTone(verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null, actions.unmetRules.length)
+  const verdictTone = verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null
+  const authorNextTone = nextStepTone(verdictTone, actions.unmetRules.length)
+  // One primary action: the merge for whoever may merge, until changes are requested; else the review.
+  const mergeLeads = actions.canMerge && !archived && !pull.state.draft && verdictTone !== 'changes'
   const authorNextBranch = pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)
   const authorNext = nextStepCopy(authorNextTone, repo.name, authorNextBranch, crossRepo)
   const nextInCard = authorNextStep && approvalsCard && tab === 'conversation' && !threadCollapsed
@@ -2267,6 +2282,7 @@ function PullPage({
                   reloadHome?.({ keepSession: true })
                 }}
                 extras={{
+                  leads: mergeLeads,
                   onRunning: setMergeRunning,
                   branchAhead: sync?.kind === 'ahead' ? { branch: shortBranch(pull.sourceRefName ?? ''), tip: sync.tip } : null,
                   checkSourceBranch,
@@ -2409,7 +2425,7 @@ function PullPage({
                       <Button
                         key={v}
                         size="sm"
-                        variant={v === 'approve' ? 'primary' : 'outline'}
+                        variant={v === 'approve' && !mergeLeads ? 'primary' : 'outline'}
                         // Until the viewer's membership is read, a verdict would be recorded as a non-member's.
                         disabled={guard.disabledReason !== null || (v !== 'comment' && !holdings.settled) || audience.blocked !== null}
                         onClick={() => reviewAs(v)}
@@ -2438,7 +2454,7 @@ function PullPage({
                     {`The head commit is already on ${base}: "Mark as merged (done elsewhere)" records that merge. It moves no code, and it is final.`}
                     {actions.unmetRules.length > 0 ? ' The branch rules are not met, so recording it is a bypass, recorded on the PR.' : ''}
                   </p>
-                ) : actions.mergeHint !== null && !authorNextStep ? (
+                ) : actions.mergeHint !== null && !authorNextStep && !(caps.canMerge && actions.baseProtected && pull.headOid !== '') ? (
                   <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">{actions.mergeHint}</p>
                 ) : null}
                 {reopenBlocked !== null && actions.canCloseReopen ? (

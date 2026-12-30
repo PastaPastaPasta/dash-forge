@@ -19,7 +19,7 @@ import { RepoHeader } from '@/components/repo/repo-header'
 import { RepoShellHeader } from '@/components/repo/repo-shell-header'
 import { RepoRail } from '@/components/repo/repo-rail'
 import { PhoneCloneProvider } from '@/components/repo/phone-clone'
-import { useRepoHome, type FoundRepo, type ReloadHome } from '@/hooks/use-repo'
+import { useRepoHome, type PageReads, type ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { usePrivateHome } from '@/hooks/use-private-home'
 import { PrivateBanner } from '@/components/repo/private-banner'
@@ -52,7 +52,7 @@ export function RepoScaffold({
   pending,
   pendingDescription,
   onResolved,
-  onFound,
+  reads,
 }: {
   addr: RepoAddress
   /** The page body; `reload` re-reads the repo home (after a write that changes it). */
@@ -89,10 +89,10 @@ export function RepoScaffold({
   pendingDescription?: string
   /** Told what the address resolved to (null: not found) each time a read of it settles. */
   onResolved?: (home: RepoHome | null) => void
-  /** Told the repo as soon as its document is read, before its refs: a page starts its own first read then. */
-  onFound?: FoundRepo
+  /** The page's own first read: begun with the repo's, and once its document is read, before its refs. */
+  reads?: PageReads
 }): JSX.Element {
-  const repoHome = useRepoHome(addr, { browse, totals: rail, refs, also: onFound })
+  const repoHome = useRepoHome(addr, { browse, totals: rail, refs, page: reads })
   // A page that reads code dials the IPFS peers at once, so the connection is up by the time its
   // first pack is read (the dial costs about two round trips more than a gateway request); not when
   // the repo is already known to store its packs elsewhere.

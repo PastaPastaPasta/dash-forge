@@ -30,8 +30,10 @@ function groupKey(v: unknown, field = ''): string {
 
 const RANGE_OPS = new Set(['<', '<=', '>', '>='])
 
+const at = (doc: Doc, path: string): unknown => path.split('.').reduce<unknown>((o, k) => (o !== null && typeof o === 'object' ? (o as Doc)[k] : undefined), doc)
+
 function matches(doc: Doc, [field, op, value]: readonly [string, string, unknown]): boolean {
-  const v = field.split('.').reduce<unknown>((o, k) => (o !== null && typeof o === 'object' ? (o as Doc)[k] : undefined), doc)
+  const v = at(doc, field)
   switch (op) {
     case '==':
       return v === value
@@ -107,7 +109,7 @@ export function mockSdk(store: Store, seen: Seen): EvoSDK {
     const subResults = q.subQueries.map((s, i) => {
       const contract = s.dataContractId ?? q.dataContractId
       const source = s.bind === undefined ? null : s.bind.source === undefined || s.bind.source === 'page' ? page : subDocs[s.bind.source as number] ?? []
-      const values = source === null ? null : [...new Set(source.map((d) => d[s.bind!.sourceProperty]).filter((v) => v !== undefined))]
+      const values = source === null ? null : [...new Set(source.map((d) => at(d, s.bind!.sourceProperty)).filter((v) => v !== undefined))]
       const filter = [...(s.where ?? []), ...(values === null ? [] : [[s.bind!.field, 'in', values] as const])]
       if (s.kind === 'counts') {
         const counts = new Map<string, bigint>()

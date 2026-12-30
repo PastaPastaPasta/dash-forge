@@ -290,6 +290,8 @@ export function ForkDialog({
   const writes = (setup?.length ?? 0) + (p?.manifests.length ?? 0) + refs.length
   // Everything the parent offers is in the fork already.
   const nothing = intoId !== null && p !== null && writes === 0
+  // An interrupted fork no press can finish: what else it wrote would be paid for and lead nowhere.
+  const stuck = check?.kind === 'resume' && (p?.unreferenceable.length ?? 0) > 0
   const copyable = (p?.manifests ?? []).filter((m) => !p?.onPlatform.has(m.packHash))
   const toCopy = copyTo ? copyable : []
   // Stored settings this tab cannot open: never fall back to by-reference without being asked.
@@ -309,7 +311,7 @@ export function ForkDialog({
             <Button variant="primary" onClick={() => goToFork(normalized)} data-testid="fork-open">
               Open your fork
             </Button>
-          ) : blocked ? null : (
+          ) : blocked || stuck ? null : (
             <Button variant="primary" onClick={run} loading={pending || storage.loading} disabled={nameError !== null || descriptionError !== null || check === null || check.kind === 'taken' || plan.data === null || nothing || guard.disabledReason !== null}>
               {submitLabel}
             </Button>
@@ -342,7 +344,7 @@ export function ForkDialog({
               <p className="-mt-1 text-[12px] text-anvil-600 dark:text-anvil-400">You already have a repository named {parent.name}, so this suggests {normalized}.</p>
             ) : null}
             {check?.kind === 'taken' ? <p className="-mt-1 text-[12px] text-danger-700 dark:text-danger-400">You already have a repository named {normalized} that is not a fork of this one.</p> : null}
-            {check?.kind === 'resume' && !finish ? <p className="-mt-1 text-[12px] text-caution-700 dark:text-caution-400">An earlier fork under this name did not finish; this completes it without paying twice.</p> : null}
+            {check?.kind === 'resume' && !finish && p !== null && !stuck ? <p className="-mt-1 text-[12px] text-caution-700 dark:text-caution-400">An earlier fork under this name did not finish; this completes it without paying twice.</p> : null}
             {forked ? (
               <p className="-mt-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="fork-ready">
                 To make another fork, type a different name.{' '}
@@ -419,7 +421,7 @@ export function ForkDialog({
                         </span>
                       </label>
                     ) : null}
-                    {nothing ? (
+                    {stuck ? null : nothing ? (
                       <p className="text-dense text-anvil-700 dark:text-anvil-200" data-testid="fork-nothing">
                         {p.unreferenceable.length > 0 ? 'There is nothing more to copy.' : `Your fork already has everything this copies from ${parent.name}.`}
                       </p>
@@ -439,10 +441,10 @@ export function ForkDialog({
                     ) : null}
                     {p.unreferenceable.length > 0 ? (
                       <p className="text-[12px] text-caution-700 dark:text-caution-400">
-                        {plural(p.unreferenceable.length, 'pack')} {p.unreferenceable.length === 1 ? 'has' : 'have'} no copy a fork can point at, so branches will not be copied.
+                        {plural(p.unreferenceable.length, 'pack')} {p.unreferenceable.length === 1 ? 'has' : 'have'} no copy a fork can point at, so branches will not be copied.{stuck ? ' Push them to the fork from a clone instead.' : ''}
                       </p>
                     ) : null}
-                    {nothing ? null : <CostPreview cost={cost} />}
+                    {nothing || stuck ? null : <CostPreview cost={cost} />}
                   </>
                 )}
 

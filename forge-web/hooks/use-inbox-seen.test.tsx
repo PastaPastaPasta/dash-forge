@@ -13,7 +13,7 @@ vi.mock('@/lib/view/inbox', async (orig) => ({
   },
 }))
 
-const { useMarkThreadSeen } = await import('./use-inbox')
+const { useInboxStore, useMarkThreadSeen, useThreadNewsAt } = await import('./use-inbox')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement
@@ -67,5 +67,21 @@ describe('useMarkThreadSeen', () => {
     await render(5_000)
     await render(6_000)
     expect(marked.map(([, , at]) => at)).toEqual([5_000, 6_000])
+  })
+})
+
+describe('useThreadNewsAt', () => {
+  it("is the time of that thread's newest item, read or not, and null without one", async () => {
+    const seen: (number | null)[] = []
+    function News(): null {
+      seen.push(useThreadNewsAt('REPO', 'pull', 7))
+      return null
+    }
+    const item = (id: string, number: number, at: number, read = false) => ({ id, kind: 'review' as const, repo: { id: 'REPO', ownerId: 'O', name: 'r', private: false }, target: { kind: 'pull' as const, number, title: '' }, what: 'approved', actor: 'B', at, read })
+    await act(async () => root.render(<News />))
+    expect(seen.at(-1)).toBeNull()
+    await act(async () => useInboxStore.setState({ items: [item('a', 7, 5, true), item('b', 7, 9), item('c', 8, 20)] }))
+    expect(seen.at(-1)).toBe(9)
+    await act(async () => useInboxStore.setState({ items: [] }))
   })
 })

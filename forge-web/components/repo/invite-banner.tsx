@@ -19,7 +19,7 @@ import { RowMenu } from '@/components/ui/row-menu'
 import Link from 'next/link'
 import { useSearchParams } from '@/hooks/use-route'
 import { Check, ChevronDown, Copy, UserPlus } from 'lucide-react'
-import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, readConsents, readMembershipsCached, repoContractIds, type RepoRef } from '@/lib/repo'
+import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, holdsKeyShareSince, readConsentRows, readMembershipsCached, readMembershipsFresh, repoContractIds, type ConsentRow, type RepoRef } from '@/lib/repo'
 import type { Role } from '@/lib/rules/v2'
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
 import { repoHref } from '@/hooks/use-query-param'
@@ -29,7 +29,12 @@ import { CopyRow } from '@/components/ui/copy-row'
 import { previewCreate } from '@/lib/sdk'
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
-import { readUntil, retryWhileMissing } from '@/lib/view/retry'
+import { readUntil, retryUntil, retryWhileMissing } from '@/lib/view/retry'
+import { accessThreadKey, markThreadSeen } from '@/lib/view/inbox'
+import { inviteHandled, loadInviteMarks } from '@/lib/view/home-invites'
+import { toast } from '@/hooks/use-toasts'
+import { usePollWhileVisible } from '@/hooks/use-poll-while-visible'
+import { refreshPrivateHome } from '@/hooks/use-private-home'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
@@ -53,11 +58,11 @@ export function invitedRole(param: string | null, visibility: 'public' | 'privat
 }
 
 /**
- * " (the invite suggests Triage access)": how the banner names the role a link suggests (empty
- * when it names none). A suggestion only: the owner picks the role when adding the member.
+ * " and suggests Triage access": how the banner names the role a link suggests (empty when it
+ * names none). A suggestion only: the owner picks the role when adding the member.
  */
 export function suggestedRoleWords(role: Role | null): string {
-  return role === null ? '' : ` (the invite suggests ${ROLE_LABEL[role]} access)`
+  return role === null ? '' : ` and suggests ${ROLE_LABEL[role]} access`
 }
 
 /**
@@ -86,10 +91,8 @@ export function CopyInviteButton({ repo, role }: { repo: RepoRef; role: Role }):
   )
 }
 
-/** How soon the owner's Settings re-reads the pending invitations while the page is visible. */
-export const INVITES_POLL_MS = 10_000
-/** The longest wait between those re-reads once nothing new has turned up for a while. */
-export const INVITES_POLL_MAX_MS = 60_000
+/** How many more times a new member's page looks for their copy of the repo's key before it opens the repo anyway. */
+const KEY_SHARE_ATTEMPTS = 8
 
 type Standing = 'member' | 'accepted' | 'invited'
 
@@ -124,6 +127,35 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
     [ready, repo.repoId, identity ?? '', network],
     { enabled: applies && ready && sdk !== null },
   )
+  // Once accepted here, only a read that finds them a member changes what the banner says.
+  const shown: Standing | null = accepted && standing.data !== 'member' ? 'accepted' : standing.data
+  // The owner adds them from another browser: look for it while this page is open, then show the
+  // repo as a member sees it, without a reload.
+  const [joined, setJoined] = useState<Role | null>(null)
+  const looking = useRef(false)
+  const look = async (): Promise<void> => {
+    if (looking.current || joined !== null || sdk === null || identity === null) return
+    looking.current = true
+    try {
+      const mine = (await readMembershipsFresh(sdk, repo, network)).find((m) => m.identity === identity)
+      if (mine === undefined) return
+      setJoined(mine.role)
+      // The add writes the membership first and the member's copy of the key a moment later.
+      if (repo.visibility === 'private' && mine.role !== 'bot') {
+        await retryUntil(() => holdsKeyShareSince(sdk, repo, identity, mine.createdAt).catch(() => false), Boolean, KEY_SHARE_ATTEMPTS)
+      }
+      void markThreadSeen(network, identity, accessThreadKey(repo.repoId), Math.max(Date.now(), mine.createdAt)).catch(() => undefined)
+      toast({ tone: 'ok', title: `You have ${ROLE_LABEL[mine.role]} access to ${repo.name} now` })
+      if (repo.visibility === 'private') refreshPrivateHome(repo)
+      standing.reload()
+    } catch {
+      // Read again on the next round.
+      setJoined(null)
+    } finally {
+      looking.current = false
+    }
+  }
+  usePollWhileVisible(applies && ready && sdk !== null && shown === 'accepted', () => void look(), shown)
   // Once it is known whether this browser holds a key (Sign in vs Unlock), and never to the
   // owner's own locked session.
   if (invited && identity === null && !resuming && (vaultsLoaded || vaultsError !== null) && lockedIdentity !== repo.ownerId) {
@@ -149,10 +181,8 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
     )
   }
   if (!applies) return null
-  // Once accepted here, only a read that finds them a member changes what the banner says.
-  const shown: Standing | null = accepted && standing.data !== 'member' ? 'accepted' : standing.data
   // A read that failed says so (with a retry) rather than hiding the invitation.
-  if (standing.error && !accepted) {
+  if (standing.error && shown !== 'accepted') {
     return (
       <p role="alert" data-testid="invite-error" className="mb-3 text-[12px] text-danger-700 dark:text-danger-400">
         Couldn&apos;t check this invitation: {standing.error}{' '}
@@ -169,15 +199,22 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
       <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
       <div className="min-w-0 flex-1">
         {shown === 'accepted' ? (
-          <p data-testid="invite-accepted">
-            You accepted the invitation to collaborate on this repo. <OwnerAuthor ownerId={repo.ownerId} link={false} /> can now add you as a member;
-            they choose the role{suggested}.
-          </p>
+          <div role="status" data-testid="invite-accepted">
+            <p className="font-medium">
+              {joined !== null ? (
+                'You were added. Opening the repo…'
+              ) : (
+                <>
+                  You accepted. Waiting for <OwnerAuthor ownerId={repo.ownerId} link={false} /> to add you.
+                </>
+              )}
+            </p>
+            {joined === null ? <p className="mt-0.5 text-[12px] text-anvil-600 dark:text-anvil-400">This page updates by itself once they do. You can also close it and come back later.</p> : null}
+          </div>
         ) : (
           <>
             <p>
-              <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}. Accepting lets them add you as a member
-              (they choose the role: maintainer, writer, triage or reader); nobody can be made a member without it.
+              <OwnerAuthor ownerId={repo.ownerId} link={false} /> invited you to collaborate on this repo{suggested}.
             </p>
             {offered !== null ? <RoleWhat role={offered} /> : null}
             <Button
@@ -192,6 +229,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
             >
               Accept invitation
             </Button>
+            <p className="mt-1.5 text-[12px] text-anvil-600 dark:text-anvil-400">They add you once you accept, and choose your role then.</p>
           </>
         )}
       </div>
@@ -253,20 +291,21 @@ export function Invitations({
   // it. Merged after each read lands, so reads that overlap never drop one another's. (A consent
   // withdrawn meanwhile stays listed until a reload; adding them then says they have not
   // accepted, and nothing is signed.)
-  const seen = useRef(new Map<string, readonly string[]>())
+  const seen = useRef(new Map<string, readonly ConsentRow[]>())
   const key = `${network}:${repo.repoId}`
-  const consents = useAsync<readonly string[]>(
+  const consents = useAsync<readonly ConsentRow[]>(
     async () => {
-      let ids: string[]
+      let rows: ConsentRow[]
       try {
-        ids = await readConsents(sdk!, repo)
+        rows = await readConsentRows(sdk!, repo)
       } catch (e) {
         const known = seen.current.get(key)
         if (known !== undefined) return known
         throw e
       }
       const known = seen.current.get(key) ?? []
-      const merged = [...known, ...ids.filter((id) => !known.includes(id))]
+      // A newer consent (withdrawn, then given again) replaces the one it follows.
+      const merged = [...new Map([...known, ...rows].sort((a, b) => a.createdAt - b.createdAt).map((c) => [c.identity, c])).values()]
       seen.current.set(key, merged)
       return merged
     },
@@ -275,37 +314,15 @@ export function Invitations({
   )
   // The invitee accepts in their own browser, and the node a read reaches may not have indexed it
   // yet: re-read while this page is open and visible, so a fresh accept shows without a reload.
-  // Every INVITES_POLL_MS, doubling up to INVITES_POLL_MAX_MS while nothing new turns up; a new
-  // consent, or the page becoming visible again (which reads at once), starts over.
-  const { reload } = consents
-  const polling = ready && sdk !== null
-  const known = consents.data?.length ?? 0
-  useEffect(() => {
-    if (!polling) return
-    let delay = INVITES_POLL_MS
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const schedule = (): void => {
-      timer = setTimeout(() => {
-        if (document.visibilityState === 'visible') reload()
-        delay = Math.min(delay * 2, INVITES_POLL_MAX_MS)
-        schedule()
-      }, delay)
-    }
-    const onVisibility = (): void => {
-      if (document.visibilityState !== 'visible') return
-      clearTimeout(timer)
-      delay = INVITES_POLL_MS
-      reload()
-      schedule()
-    }
-    schedule()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-    }
-  }, [polling, reload, known])
-  const pending = members === null ? [] : (consents.data ?? []).filter((id) => id !== repo.ownerId && !members.includes(id))
+  usePollWhileVisible(ready && sdk !== null, consents.reload, consents.data?.length ?? 0)
+  const pending = members === null ? [] : (consents.data ?? []).filter((c) => c.identity !== repo.ownerId && !members.includes(c.identity))
+  // Someone removed here, or dismissed on the home, agreed before that: still addable, but not waiting to be added.
+  const { identity } = useAuth()
+  const marks = useAsync(() => loadInviteMarks(network, identity!), [network, identity ?? '', repo.repoId, members?.join(',') ?? ''], { enabled: identity !== null })
+  const handled = pending.filter((c) => c.identity !== focus && inviteHandled(marks.data ?? {}, repo.repoId, c))
+  const waiting = marks.settled || identity === null ? pending.filter((c) => !handled.includes(c)) : []
+  const rows = (list: readonly ConsentRow[]): JSX.Element[] =>
+    list.map((c) => <PendingInvite key={c.identity} id={c.identity} visibility={repo.visibility} disabled={disabled} focused={c.identity === focus} onPick={onPick} />)
   const link = inviteUrl(repo, role, ownerName)
   return (
     <>
@@ -322,16 +339,21 @@ export function Invitations({
           <CopyRow text={link} label="Copy the invite link" />
         </details>
       ) : null}
-      {pending.length > 0 ? (
+      {waiting.length > 0 ? (
         <div className="mt-3" data-testid="pending-invites">
           <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Ready to add</h5>
           <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">They agreed to join this repo. Pick the role to add them with.</p>
-          <ul aria-label="Ready to add">
-            {pending.map((id) => (
-              <PendingInvite key={id} id={id} visibility={repo.visibility} disabled={disabled} focused={id === focus} onPick={onPick} />
-            ))}
-          </ul>
+          <ul aria-label="Ready to add">{rows(waiting)}</ul>
         </div>
+      ) : null}
+      {marks.settled && handled.length > 0 ? (
+        <details className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="handled-invites">
+          <summary className="hit-area w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:hover:text-anvil-200">
+            Removed or dismissed ({handled.length})
+          </summary>
+          <p className="my-1">They agreed to join earlier, so you can add them again without a new invite.</p>
+          <ul aria-label="Removed or dismissed">{rows(handled)}</ul>
+        </details>
       ) : null}
       {consents.error ? <p className="mt-1 text-[12px] text-danger-700 dark:text-danger-400">Couldn&apos;t read the invitations: {consents.error}</p> : null}
     </>
@@ -488,7 +510,7 @@ export function AcceptSelfLink({ href }: { href: string }): JSX.Element {
 function RoleWhat({ role }: { role: Role }): JSX.Element {
   return (
     <p className="mt-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="invite-role">
-      Suggested role, {ROLE_LABEL[role]}: {ROLE_SUMMARY[role]}
+      {ROLE_LABEL[role]}: {ROLE_SUMMARY[role]}
     </p>
   )
 }

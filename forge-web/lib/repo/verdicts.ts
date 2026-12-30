@@ -22,7 +22,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { isRc1OidHex } from '../rules'
 import { countDocumentsGrouped, hexToBase64, queryAllDocuments, uintOfGroupKey, type DocumentQuery, type GroupedQuery, type PlainDocument } from '../sdk'
-import { DOC, type RepoRef } from './contract'
+import { DOC, byteFieldToHex, num, type RepoRef } from './contract'
 import { repoSource } from './source'
 import { VERDICT_INT } from './writes'
 
@@ -69,6 +69,14 @@ export async function readProvedVerdicts(sdk: EvoSDK, repo: RepoRef, patchId: st
     else if (verdict === VERDICT_INT.requestChanges) changesRequested += n
   }
   return { headOid: head, approvals, changesRequested }
+}
+
+/** {@link readProvedVerdicts} from every review document of the PR (a complete read proves none is missing). */
+export function verdictsOf(reviews: readonly PlainDocument[], headOid: string): ProvedVerdicts | null {
+  const head = headOid.toLowerCase()
+  if (!isRc1OidHex(head)) return null
+  const count = (verdict: number): number => reviews.filter((r) => num(r, 'verdict') === verdict && byteFieldToHex(r, 'commitOid').toLowerCase() === head).length
+  return { headOid: head, approvals: count(VERDICT_INT.approve), changesRequested: count(VERDICT_INT.requestChanges) }
 }
 
 /** The `verdicts` read of `patchId`'s reviews with `verdict` on `headOid`: every field of the index pinned. */

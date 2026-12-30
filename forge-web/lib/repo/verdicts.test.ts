@@ -1,7 +1,7 @@
 /**
  * The merge box's proved verdict count (RC1 R-16) against the Drive-shaped mock (`./drive-mock`):
- * a PR view reads it in exactly one grouped count on the `verdicts` index, beside the thread's
- * one composite, and it counts member verdicts (1/2) on the current head only.
+ * one grouped count on the `verdicts` index, or, on a PR whose reviews are all in the thread's one
+ * composite, those reviews; it counts member verdicts (1/2) on the current head only.
  */
 
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -107,26 +107,31 @@ describe('proved verdict count (RC1 R-16)', () => {
     expect(seen.counts).toHaveLength(0)
   })
 
-  it('costs a PR view one composite and one grouped count, beside the fold it never replaces', async () => {
+  it('costs a PR view nothing beside its composite, and never replaces the fold', async () => {
     invalidateMembers(REPO_REF)
     const seen = newSeen()
     const thread = await loadPullThread(mockSdk(store(), seen), REPO_REF, 1)
     expect(seen.composites).toHaveLength(1)
-    // The verdict count is the view's only count or sum.
-    expect(seen.counts).toEqual([verdictsQuery(REPO_REF, PATCH, HEAD)])
+    // Every review is in the composite: they are counted there, no count or sum is asked.
+    expect(seen.counts).toHaveLength(0)
     expect(seen.sums).toHaveLength(0)
-    // The plain reads are the DPNS names and the base ref's history (the repo chrome's, in the app).
+    // The plain reads are the DPNS names (the thread's, and beside it the members' for the pickers)
+    // and the base ref's history (the repo chrome's, in the app).
     // Never the repo's bans: the page applies them when they land, so nothing on it waits on them.
-    expect(seen.queries.map((q) => q.documentTypeName).sort()).toEqual(['config', 'domain', 'protectedRefUpdate', 'refUpdate'])
+    expect(seen.queries.map((q) => q.documentTypeName).sort()).toEqual(['config', 'domain', 'domain', 'protectedRefUpdate', 'refUpdate'])
     expect(thread?.verdicts).toEqual({ headOid: HEAD, approvals: 2, changesRequested: 1 })
     // The fold, which gates the merge, counts each reviewer once.
     expect(thread?.approvals?.approvers).toEqual([MAINT])
     expect(thread?.approvals?.changesRequested).toEqual([WRITER])
   })
 
-  it('shows the thread without the count when the count cannot be read', async () => {
+  it('asks for the count when the review list is cut short, and shows the thread without it when it cannot be read', async () => {
     invalidateMembers(REPO_REF)
-    const sdk = mockSdk(store(), newSeen())
+    const seen = newSeen()
+    const sdk = mockSdk(flooded(100 * REVIEW_LIST_PAGES), seen)
+    expect((await loadPullThread(sdk, REPO_REF, 1))?.verdicts).toEqual({ headOid: HEAD, approvals: 2, changesRequested: 1 })
+    expect(seen.counts).toEqual([verdictsQuery(REPO_REF, PATCH, HEAD)])
+    invalidateMembers(REPO_REF)
     ;(sdk as unknown as { documents: { count: () => Promise<never> } }).documents.count = () => Promise.reject(new Error('down'))
     const thread = await loadPullThread(sdk, REPO_REF, 1)
     expect(thread?.verdicts).toBeNull()

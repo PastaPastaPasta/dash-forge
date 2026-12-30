@@ -16,11 +16,13 @@ import {
   configBundleOf,
   keepOwner,
   ownerGuess,
+  ownerLabel,
   publicRefKey,
   readConfigBundle,
   readRefs,
   readRepoChrome,
   readRepoChromeById,
+  readRepoChromeByLabel,
   readStarCount,
   refsFromRows,
   resolveAnyRepo,
@@ -38,7 +40,7 @@ import {
 } from '../repo'
 import { normalizeRepoName } from '../rules/v2'
 import { isHiddenRepo } from './curation'
-import { seedFromDomains } from './dpns'
+import { homographSafe, prefetchDpnsNames, seedFromDomains } from './dpns'
 import { isPublicRef } from './refs'
 import { noteRepoGateways } from './storage-status'
 import type { HomeStage } from './home-progress'
@@ -264,15 +266,22 @@ export async function loadRepoHome(
     const guess = ownerGuess(params.network, params.owner)
     const ahead = guess === null ? null : readChromeOf(guess)
     ahead?.catch(() => undefined)
+    // A first visit reads name, repo and chrome in one request while the name is resolved: used,
+    // like the guess, only when it found the repo of the identity the name resolves to.
+    const label = guess === null ? ownerLabel(params.owner) : null
+    const byLabel = label === null ? null : readRepoChromeByLabel(sdk, forge, homographSafe(label), name, params.network).catch(() => null)
     const ownerId = await resolveOwner(sdk, params.owner)
     keepOwner(params.network, params.owner, ownerId)
     if (ownerId === null) return null
     onStage?.('repo')
-    const chrome = await (ahead !== null && ownerId === guess ? ahead : readChromeOf(ownerId))
+    const names = byLabel === null ? undefined : prefetchDpnsNames(sdk, [ownerId], params.network)
+    const led = await byLabel
+    const chrome = led != null && led.repo.ownerId === ownerId && (!params.repoId || led.repo.repoId === params.repoId) ? led : await (ahead !== null && ownerId === guess ? ahead : readChromeOf(ownerId))
     if (chrome === null) return null
     if (chrome !== undefined) {
       if (isHiddenRepo(chrome.repo.repoId, chrome.repo.ownerId)) return hiddenHome(chrome.repo, chrome.doc)
-      seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
+      if (chrome.ownerDomains === null) await names
+      else seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
       if (chrome.read !== null) {
         onResolved(chrome.repo)
         const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read, chrome.repo.visibility === 'public' ? early : undefined) : null

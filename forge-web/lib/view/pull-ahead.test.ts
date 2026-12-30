@@ -10,8 +10,10 @@ vi.mock('./pull-changed', () => ({
     return () => void (change.stopped += 1)
   },
 }))
+const docsAt = vi.hoisted(() => vi.fn())
 vi.mock('./issues-view', () => ({ loadPullOrMembersOnly: load }))
-const { readPullAhead, takePullAhead } = await import('./pull-ahead')
+vi.mock('./pull-docs', () => ({ readPullDocsAt: docsAt }))
+const { loadPullFirst, readPullAhead, readPullDocsAhead, takePullAhead } = await import('./pull-ahead')
 
 const SDK = {} as never
 const repo = (over: Partial<RepoRef> = {}): RepoRef => ({ forge: { core: 'c' }, repoId: 'r', ownerId: 'o', name: 'n', visibility: 'public', ...over }) as RepoRef
@@ -19,6 +21,7 @@ const repo = (over: Partial<RepoRef> = {}): RepoRef => ({ forge: { core: 'c' }, 
 beforeEach(() => {
   vi.useRealTimers()
   load.mockReset().mockResolvedValue('thread')
+  docsAt.mockReset().mockResolvedValue({ repoId: 'r' })
   takePullAhead(repo(), 3, 'testnet')
 })
 
@@ -60,5 +63,36 @@ describe('a PR read ahead of its page', () => {
     load.mockRejectedValue(new Error('no answer'))
     readPullAhead(SDK, repo(), 3, 'testnet')
     await expect(takePullAhead(repo(), 3, 'testnet')).rejects.toThrow('no answer')
+  })
+})
+
+describe('its documents read before its repo is known', () => {
+  const ADDR = { owner: 'alice', name: 'n' }
+  const docsOf = (call = 0): unknown => load.mock.calls[call]?.[4]
+
+  it('answer one read of that PR, a private one included', async () => {
+    readPullDocsAhead(SDK, ADDR, 3, 'testnet')
+    expect(await loadPullFirst(SDK, repo({ visibility: 'private' }), 3, 'testnet')).toBe('thread')
+    expect(docsOf()).toEqual({ docs: { repoId: 'r' } })
+    await loadPullFirst(SDK, repo(), 3, 'testnet')
+    expect(docsOf(1)).toEqual({})
+    expect(docsAt).toHaveBeenCalledOnce()
+  })
+
+  it("are left out when they are another repo's, or could not be read", async () => {
+    readPullDocsAhead(SDK, ADDR, 3, 'testnet')
+    await loadPullFirst(SDK, repo({ repoId: 'other' }), 3, 'testnet')
+    expect(docsOf()).toEqual({})
+    docsAt.mockRejectedValue(new Error('refused'))
+    readPullDocsAhead(SDK, ADDR, 3, 'testnet')
+    await loadPullFirst(SDK, repo(), 3, 'testnet')
+    expect(docsOf(1)).toEqual({})
+  })
+
+  it('are dropped when that PR changes meanwhile', async () => {
+    readPullDocsAhead(SDK, ADDR, 3, 'testnet')
+    change.tell!({ network: 'testnet', repoId: 'whichever', number: 3, state: 'closed' })
+    await loadPullFirst(SDK, repo(), 3, 'testnet')
+    expect(docsOf()).toEqual({})
   })
 })

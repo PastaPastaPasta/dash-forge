@@ -21,6 +21,10 @@ const OWNER = 'HwhCv9N5BHsbGNLzDR4tnZnqJ6VxtwJSLsM4aUWn2Tnr'
 let consentReads: (string | null)[] = []
 let consentCalls = 0
 let members: Membership[] = []
+/** Fresh reads of the members, and when a member's copy of the repo's key was written (null: not yet). */
+let freshReads = 0
+let shareAt: number | null = null
+const CONSENTED_AT = 1_000
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/repo/', useSearchParams: () => new URLSearchParams('owner=o&name=demo&invite=1') }))
 const ownerDpns = vi.hoisted(() => ({ name: undefined as string | undefined }))
@@ -49,26 +53,40 @@ vi.mock('@/lib/repo', async (orig) => ({
   ...(await orig<typeof import('@/lib/repo')>()),
   repoContractIds: () => [],
   readMembershipsCached: async () => members,
+  readMembershipsFresh: async () => {
+    freshReads++
+    return members
+  },
+  holdsKeyShareSince: async (_sdk: unknown, _repo: unknown, _id: string, since: number) => shareAt !== null && shareAt >= since,
   findConsent: async () => {
     const answer = consentReads[Math.min(consentCalls++, consentReads.length - 1)] ?? null
     if (answer === 'throw') throw new Error('network: consent read failed')
     return answer
   },
   acceptInvite: async () => ({ documentId: 'consent1', confirmed: true, cost: { credits: 0, dash: 0 }, actualCredits: null }),
-  readConsents: async () => {
+  readConsentRows: async () => {
+    const rows = (ids: string[]) => ids.map((identity) => ({ identity, createdAt: CONSENTED_AT }))
     const answer = consentLists[Math.min(consentListCalls++, consentLists.length - 1)] ?? []
     if (answer === 'throw') throw new Error('network: consents read failed')
-    if (Array.isArray(answer)) return answer
+    if (Array.isArray(answer)) return rows(answer)
     await new Promise((r) => setTimeout(r, answer.after))
-    return answer.ids
+    return rows(answer.ids)
   },
 }))
+const opened = vi.hoisted(() => ({ repos: [] as string[], toasts: [] as string[], seen: [] as string[] }))
+vi.mock('@/hooks/use-private-home', () => ({ refreshPrivateHome: (r: { repoId: string }) => void opened.repos.push(r.repoId) }))
+vi.mock('@/hooks/use-toasts', () => ({ toast: (t: { title: string }) => void opened.toasts.push(t.title) }))
+vi.mock('@/lib/view/inbox', () => ({ accessThreadKey: (id: string) => `${id}:access`, markThreadSeen: async (_n: string, _me: string, key: string) => void opened.seen.push(key) }))
+/** What the owner handled in this browser (`repoId:identity` → when). */
+let marks: Record<string, number> = {}
+vi.mock('@/lib/view/home-invites', async (orig) => ({ ...(await orig<typeof import('@/lib/view/home-invites')>()), loadInviteMarks: async () => marks }))
 
 /** What each `readConsents` answers, in order (then the last one again); `after` answers that much later. */
 let consentLists: (string[] | 'throw' | { after: number; ids: string[] })[] = []
 let consentListCalls = 0
 
-import { ConsentCheck, CopyInviteButton, INVITES_POLL_MAX_MS, INVITES_POLL_MS, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
+import { POLL_FIRST_MS as INVITES_POLL_MS, POLL_MAX_MS as INVITES_POLL_MAX_MS } from '@/hooks/use-poll-while-visible'
+import { ConsentCheck, CopyInviteButton, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
 import { useUiStore } from '@/hooks/use-ui-store'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -95,6 +113,10 @@ beforeEach(async () => {
   auth = { identity: ME, signer: { identityId: ME }, locked: false, resuming: false }
   consentCalls = 0
   members = []
+  freshReads = 0
+  shareAt = null
+  marks = {}
+  Object.assign(opened, { repos: [], toasts: [], seen: [] })
   owner.orgName = null
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -197,6 +219,53 @@ describe('the invite banner after a confirmed accept', () => {
   })
 })
 
+describe('waiting to be added after accepting', () => {
+  const priv = { ...repo, visibility: 'private' } as RepoRef
+  const renderOf = async (r: RepoRef): Promise<void> => {
+    act(() => root.render(<InviteBanner repo={r} />))
+    await flush()
+  }
+
+  it('says who it waits for, looks for the add by itself, and opens a private repo once its key is shared', async () => {
+    consentReads = ['consent1']
+    await renderOf(priv)
+    expect(q('invite-accepted')?.textContent).toMatch(/^You accepted\. Waiting for HwhCv9 to add you\./)
+    await flush(INVITES_POLL_MS)
+    expect(freshReads).toBe(1)
+    expect(opened.repos).toEqual([])
+    members = [{ identity: ME, role: 'writer', createdAt: 5_000 }]
+    // An old share, from before they were removed and added again, is not the one it waits for.
+    shareAt = 4_000
+    await flush(INVITES_POLL_MS * 2)
+    expect(q('invite-accepted')?.textContent).toBe('You were added. Opening the repo…')
+    expect(opened.repos).toEqual([])
+    shareAt = 5_001
+    await flush(1_500)
+    expect(opened).toEqual({ repos: ['R'], toasts: ['You have Write access to demo now'], seen: ['R:access'] })
+    expect(q('invite-banner')).toBeNull()
+  })
+
+  it('opens the repo anyway when the key never shows', async () => {
+    consentReads = ['consent1']
+    members = []
+    await renderOf(priv)
+    members = [{ identity: ME, role: 'writer', createdAt: 5_000 }]
+    await flush(INVITES_POLL_MS)
+    await flush(1_500 * 8)
+    expect(opened.repos).toEqual(['R'])
+  })
+
+  it('stops looking once the page closes, and never looks before they accept', async () => {
+    consentReads = [null]
+    await renderOf(priv)
+    await flush(INVITES_POLL_MAX_MS * 2)
+    expect(freshReads).toBe(0)
+    act(() => root.render(<></>))
+    await flush(INVITES_POLL_MAX_MS)
+    expect(freshReads).toBe(0)
+  })
+})
+
 describe("the owner's pending invitations while Settings is open", () => {
   const INVITEE = 'EA8HsynH63cw1i8xQLoARwk43sDf74HrKut1D4RV3L35'
   const OTHER = 'DBL7NnqGZjyVHwo2jp3K1QD9oRBcbFZnSnB9kQ8bmoYu'
@@ -280,6 +349,20 @@ describe("the owner's pending invitations while Settings is open", () => {
     await flush(INVITES_POLL_MAX_MS)
     expect(lists(INVITEE)).toBe(false)
     expect(lists(OTHER)).toBe(true)
+  })
+
+  it('keeps someone removed or dismissed apart, unless the page was opened for them', async () => {
+    consentLists = [[INVITEE, OTHER]]
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await renderInvitations([])
+    expect(lists(INVITEE)).toBe(false)
+    expect(lists(OTHER)).toBe(true)
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+    expect(q('handled-invites')?.querySelector('[data-testid="pending-invite"]')?.getAttribute('data-identity')).toBe(INVITEE)
+    act(() => root.render(<Invitations repo={ownerRepo} members={[]} awaiting={null} disabled={false} role="writer" focus={INVITEE} onPick={() => undefined} />))
+    await flush()
+    expect(lists(INVITEE)).toBe(true)
+    expect(q('handled-invites')).toBeNull()
   })
 
   it('backs off while nothing new turns up, and starts over when something does', async () => {

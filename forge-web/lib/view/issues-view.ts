@@ -47,13 +47,14 @@ import {
   type TransitionView,
 } from '../repo'
 import { sortTransitions, transitionOf } from '../repo/transitions'
-import { readMemberVerdictDocs, readProvedVerdicts, type ProvedVerdicts } from '../repo/verdicts'
+import { readMemberVerdictDocs, readProvedVerdicts, verdictsOf, type ProvedVerdicts } from '../repo/verdicts'
 import { dedupeById } from '../repo/refs'
 import { eventMarkOf, type EventMark } from '../repo/head-probe'
 import { closeReasonOf, currentCloseReason, isLocked, stateCode, statusOfCode, type ClosedAs } from '../rules/transition'
 import { DEFAULT_NETWORK, type Network } from '../constants'
 import { compositeOf, docsAt, queryComposite, siblingOf } from '../sdk/composite'
 import { prefetchDpnsNames } from './dpns'
+import { PULL_DOCS_PAGE, readPullDocs, type PullDocs } from './pull-docs'
 import { readUntil } from './retry'
 import { withLongBodies, withLongBody, type LongBodyState } from './long-body'
 import type { Membership } from '../rules/v2'
@@ -924,78 +925,58 @@ export async function loadPullOrMembersOnly(
   repo: RepoRef,
   number: number,
   network: Network = DEFAULT_NETWORK,
-  { fresh = false }: { readonly fresh?: boolean } = {},
+  /** `docs`: this PR's documents, when they were read ahead of its repo (`pull-docs.ts`). */
+  { fresh = false, docs: held }: { readonly fresh?: boolean; readonly docs?: PullDocs } = {},
 ): Promise<PullThread | MembersOnlyTarget | null> {
   const source = repoSource(repo)
-  const page = source.repoQuery(DOC.patch, { where: [['number', '==', number]] })
-  const toTarget = { sourceProperty: '$id', field: 'targetId' }
-  const memberQuery = (type: string) => source.repoQuery(type, { orderBy: [['memberId', 'asc']] })
-  const membersAtStart = membersGeneration()
-  const res = await queryComposite(
-    sdk,
-    compositeOf(page, 1, [
-      { documentType: DOC.comment, bind: toTarget, limit: COMMENT_PAGE },
-      { documentType: DOC.event, dataContractId: repo.forge.community, bind: toTarget, limit: 100 },
-      { documentType: DOC.authorEvent, dataContractId: repo.forge.community, bind: toTarget, limit: 100 },
-      { documentType: DOC.review, bind: { sourceProperty: '$id', field: 'patchId' }, limit: 100 },
-      siblingOf(source.repoQuery(DOC.label, { orderBy: [['name', 'asc'], ['$createdAt', 'asc']] })),
-      siblingOf(memberQuery(DOC.maintainer)),
-      siblingOf(memberQuery(DOC.writer)),
-      siblingOf(source.repoQuery(DOC.policy, { orderBy: [['$createdAt', 'asc']] })),
-      { documentType: DOC.transition, bind: toTarget, limit: 100 },
-    ]),
-  )
-  const raw = res.page[0]
-  if (raw === undefined) return null
+  const read = held ?? (await readPullDocs(sdk, repo, number))
+  if (read === null) return null
+  const raw = read.patch
+  const whole = (rows: readonly PlainDocument[]): PlainDocument[] | null => (rows.length < PULL_DOCS_PAGE ? [...rows] : null)
+  const memberships = read.members === null ? null : membershipsFromDocs(whole(read.members.maintainers), whole(read.members.writers))
+  if (memberships !== null) seedMemberships(repo, network, memberships, read.members!.generation)
   const gate = contentGate(sdk, repo)
   const admitted = await gate.admit('patch', raw)
   if (!admitted.ok) {
     // A public repo's members-only PR this reader cannot open: its public facts (D14, D19).
     if (admitted.placeholder === undefined) return null
-    const rows = docsAt(res, 8)
-    const transitions = sortTransitions(rows.length < 100 ? rows.map(transitionOf) : await readTransitions(sdk, repo, str(raw, '$id')))
-    const memberships = membershipsFromDocs(docsAt(res, 5).length < 100 ? docsAt(res, 5) : null, docsAt(res, 6).length < 100 ? docsAt(res, 6) : null)
-    if (memberships !== null) seedMemberships(repo, network, memberships, membersAtStart)
-    const replies = await membersOnlyReplies(sdk, repo, gate, raw, { comments: docsAt(res, 0), events: docsAt(res, 1), authorEvents: docsAt(res, 2), memberships }, transitions, network)
+    const transitions = sortTransitions(whole(read.transitions)?.map(transitionOf) ?? (await readTransitions(sdk, repo, str(raw, '$id'))))
+    const replies = await membersOnlyReplies(sdk, repo, gate, raw, { comments: [...read.comments], events: [...read.events], authorEvents: [...read.authorEvents], memberships }, transitions, network)
     return membersOnlyTarget(admitted.placeholder, number, transitions, replies)
   }
   const doc = admitted.doc
   const id = str(doc, '$id')
-  const docs = (i: number): PlainDocument[] => docsAt(res, i)
-  const complete = async (i: number, type: string, field: 'targetId' | 'patchId' = 'targetId'): Promise<PlainDocument[]> =>
-    docs(i).length < 100
-      ? docs(i)
-      : queryAllDocuments(sdk, source.targetQuery(type, { where: [[field, '==', id]], orderBy: [[field, 'asc'], ['$createdAt', 'asc']] }))
+  const complete = async (rows: readonly PlainDocument[], type: string): Promise<PlainDocument[]> =>
+    whole(rows) ?? queryAllDocuments(sdk, source.targetQuery(type, { where: [['targetId', '==', id]], orderBy: [['targetId', 'asc'], ['$createdAt', 'asc']] }))
   const byTime = (a: PlainDocument, b: PlainDocument) => num(a, '$createdAt') - num(b, '$createdAt')
   const [commentDocs, eventDocs, authorEventDocs, reviewList, transitionRows] = await Promise.all([
-    complete(0, DOC.comment),
-    complete(1, DOC.event),
-    complete(2, DOC.authorEvent),
-    docs(3).length < 100 ? { docs: docs(3), complete: true } : readReviewList(sdk, source.targetQuery(DOC.review, { where: [['patchId', '==', id]], orderBy: [['patchId', 'asc'], ['$createdAt', 'asc']] }), docs(3)),
-    docs(8).length < 100 ? Promise.resolve(docs(8).map(transitionOf)) : readTransitions(sdk, repo, id),
+    complete(read.comments, DOC.comment),
+    complete(read.events, DOC.event),
+    complete(read.authorEvents, DOC.authorEvent),
+    whole(read.reviews) !== null
+      ? { docs: [...read.reviews], complete: true }
+      : readReviewList(sdk, source.targetQuery(DOC.review, { where: [['patchId', '==', id]], orderBy: [['patchId', 'asc'], ['$createdAt', 'asc']] }), [...read.reviews]),
+    whole(read.transitions)?.map(transitionOf) ?? readTransitions(sdk, repo, id),
   ])
   const transitions = sortTransitions(transitionRows)
   // A private repo's member events are read through `readableEvents` (values opened, counted).
   const log = await toLog(repo, [...eventDocs].sort(byTime), [...authorEventDocs].sort(byTime))
 
-  const memberships = membershipsFromDocs(docs(5).length < 100 ? docs(5) : null, docs(6).length < 100 ? docs(6) : null)
-  if (memberships !== null) seedMemberships(repo, network, memberships, membersAtStart)
-  // Every name the page shows in one batched DPNS read (best effort: a pill falls back to its id).
+  // Every name the thread shows in one batched DPNS read (best effort: a pill falls back to its id).
   const shownIds = [
     str(doc, '$ownerId'),
     ...commentDocs.map((c) => str(c, '$ownerId')),
     ...reviewList.docs.map((r) => str(r, '$ownerId')),
     ...transitions.map((t) => t.actor),
     ...[...log.events, ...log.authorEvents].flatMap((e) => [e.actor, ...(e.kind === 'assign' || e.kind === 'unassign' ? [e.value ?? ''] : []), e.refId ?? '']),
-    ...(memberships ?? []).map((m) => m.identity),
   ]
   // The base ref's history and config from the repo chrome store (no request), afresh after this page's own write.
   const base = baseRefReaders(sdk, repo, fresh ? { maxAgeMs: 0 } : {})
   const names = prefetchDpnsNames(sdk, shownIds.filter((x) => x !== ''), network).catch(() => undefined)
   const pullRead = await readPull(sdk, repo, doc, log, base.configHistory, base.refUpdates, { transitions })
-  // The proved verdict count needs the folded head: one grouped count, alongside the names.
-  // Display only, so a failed read shows nothing rather than failing the page.
-  const verdictsRead = readProvedVerdicts(sdk, repo, id, pullRead.headOid).catch(() => null)
+  // The proved verdict count: every review of the PR is in hand when the list is complete; else one
+  // grouped count on the folded head. Display only, so a failed read shows nothing rather than failing the page.
+  const verdictsRead = reviewList.complete ? verdictsOf(reviewList.docs, pullRead.headOid) : readProvedVerdicts(sdk, repo, id, pullRead.headOid).catch(() => null)
   // A review list cut short still holds every review the approvals count: the member verdicts on
   // the head, read on their own index (a non-member cannot add to them).
   const reviewDocs = reviewList.complete ? reviewList.docs : dedupeById([...reviewList.docs, ...(await readMemberVerdictDocs(sdk, repo, id, pullRead.headOid))])
@@ -1014,10 +995,13 @@ export async function loadPullOrMembersOnly(
   ])
   const roots = new Set(comments.filter((c) => c.replyTo === null).map((c) => c.id))
   const review = foldPrReviewV2(log.events, log.authorEvents, pull.author, pull.initialHeadOid, roots)
-  const labels = docs(4).length < 100 ? newestLabels(docs(4)) : await readLabels(sdk, repo)
-  const policyDocs = docs(7).length < 100 ? docs(7) : null
+  const labelDocs = whole(read.labels)
+  const labels = labelDocs !== null ? newestLabels(labelDocs) : await readLabels(sdk, repo)
+  const policyDocs = whole(read.policies)
   const policy: Promise<Policy | null> = policyDocs === null ? readPolicy(sdk, repo) : Promise.resolve(policyFromDocs(policyDocs))
   const members = memberships ?? (await readMembershipsCached(sdk, repo, network).catch(() => null))
+  // The pickers' names: read beside the page, which does not wait for them.
+  void prefetchDpnsNames(sdk, (members ?? []).map((m) => m.identity), network)
   const proved = hasHides(log.events) ? hidesProved(sdk, repo).catch(() => false) : Promise.resolve(false)
   // The fold counts what the reader can read, with long bodies, plus the members-only verdicts it cannot.
   const readable = new Map(reviews.map((r) => [r.id, r]))
