@@ -66,13 +66,6 @@ ignore = [
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (merged into zbus 6); Linux keyring path only, no known flaw, no zbus 6 keyring yet" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (merged into zbus 6); proc-macro at build time, no known flaw, no zbus 6 keyring yet" },
 
-    # zbus stops reading from the bus after a message with an unknown header field or flag (a local
-    # denial of service). Fixed here: Cargo.lock is on 5.19.1, upstream's backport to zbus 5. The
-    # advisory still lists only >= 6.9.0 as patched; https://github.com/rustsec/advisory-db/pull/3841
-    # adds 5.19.1. Remove this once that is merged ("advisory-not-detected" then warns), with the
-    # `deny` under [bans] that keeps older ones out.
-    { id = "RUSTSEC-2026-0724", reason = "2026-12-28: fixed by zbus 5.19.1 in Cargo.lock; the advisory does not list that backport yet" },
-
     # crypto-bigint 0.5.5, secret-dependent branches in "constant-time" arithmetic (published 2026-10-23).
     # Fixed only in 0.7.6; the 0.5 and 0.6 lines get no release. 0.5 is the bigint of the whole RustCrypto
     # elliptic-curve 0.13 generation, and three users hold us there: the Platform SDK at its pinned tag
@@ -167,9 +160,6 @@ license-files = []
 # Duplicate versions are common in the SDK's dependency tree and are not a security signal.
 multiple-versions = "allow"
 wildcards = "allow"
-# The ignore for RUSTSEC-2026-0724 above covers every zbus: keep the versions it names out here.
-# Remove the two together.
-deny = [{ crate = "zbus:<5.19.1", reason = "RUSTSEC-2026-0724" }]
 
 [sources]
 unknown-registry = "deny"
