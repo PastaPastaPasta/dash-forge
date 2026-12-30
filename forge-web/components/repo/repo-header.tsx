@@ -58,8 +58,8 @@ function useMembersOnlyOpen(repo: RepoHome['repo']): { issues: number | null; pu
 function ForkedFrom({ home }: { home: RepoHome }): JSX.Element {
   const parent = useForkParent(home)
   const parentId = home.v2.forkOf ?? ''
-  // A fork with no branch yet (`unfinished-fork.tsx`) has nothing to propose.
-  const canPropose = home.refsPending === true || home.branches.some(isLive)
+  // A fork without its default branch is not finished (`unfinished-fork.tsx`): finishing it comes first.
+  const canPropose = home.refsPending === true || home.branches.some((b) => b.refName === `refs/heads/${home.defaultBranch}` && isLive(b))
   return (
     <p className="mt-1 flex flex-wrap items-center gap-1 text-[12px] text-anvil-600 dark:text-anvil-400" data-testid="forked-from">
       <GitFork className="h-3 w-3" aria-hidden /> forked from{' '}

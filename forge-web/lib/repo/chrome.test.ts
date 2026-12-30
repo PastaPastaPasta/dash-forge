@@ -20,7 +20,7 @@ import { base64ToHex, bytesToBase64, hexToBase64, type DocumentQuery } from '../
 import { CHROME_KEYSET_SPLITS } from './refs'
 import { loadRepoHome, type RepoHome } from '../view/repo-view'
 import { cachedDpnsName, clearDpnsCache } from '../view/dpns'
-import { chromeFallbacks, readRepoChrome, readRepoChromeById, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
+import { chromeFallbacks, readRepoChrome, readRepoChromeById, readRepoChromeByLabel, readTimelineSlices, repoTimelines, resetRepoTimelines, staleRepoTimelines, timelineSlices, TIMELINE_SLICES } from './chrome'
 import { baseRefReaders } from './issues'
 import { invalidateMembers, readMembershipsCached } from './members'
 import { noteTargetCreated } from './social'
@@ -154,15 +154,17 @@ function fakeSdk(
         documentType: string
         where: unknown[][]
         limit: number
-        subQueries: { dataContractId?: string; documentType: string; kind?: string; where?: unknown[][]; limit?: number; bind?: { sourceProperty: string; field: string } }[]
+        subQueries: { dataContractId?: string; documentType: string; kind?: string; where?: unknown[][]; limit?: number; bind?: { source?: number; sourceProperty: string; field: string } }[]
       }) => {
         calls.push(`composite:${q.documentType}`)
         expect(q.subQueries.length).toBeLessThanOrEqual(10)
         if (fake.hold !== null) await fake.hold
         const page = filter(rowsOf(q.dataContractId, q.documentType), q.where).slice(0, q.limit)
-        const subResults = q.subQueries.map((s) => {
+        const answered: Doc[][] = []
+        const subResults = q.subQueries.map((s, i) => {
           const contract = s.dataContractId ?? q.dataContractId
-          const values = s.bind ? page.map((d) => field(d, s.bind!.sourceProperty)) : []
+          const source = s.bind?.source === undefined ? page : answered[s.bind.source]!
+          const values = s.bind ? source.map((d) => field(d, s.bind!.sourceProperty)) : []
           const rows = filter(rowsOf(contract, s.documentType), [...(s.where ?? []), ...(s.bind ? [[s.bind.field, 'in', values]] : [])]).sort(byTime)
           if (s.kind === 'counts') {
             const counts = new Map<string, bigint>()
@@ -172,7 +174,8 @@ function fakeSdk(
             }
             return { kind: 'counts', counts }
           }
-          return { kind: 'documents', documents: rows.slice(0, s.limit ?? 100) }
+          answered[i] = rows.slice(0, s.limit ?? 100)
+          return { kind: 'documents', documents: answered[i] }
         })
         return { pageDocuments: page, subResults }
       },
@@ -206,6 +209,22 @@ describe('repo chrome: one composite for the whole chrome', () => {
     expect(await readTargetCounts(sdk, FORGE, REPO)).toEqual({ issues: 1, pulls: 0 })
     expect((await readMembershipsCached(sdk, REF, 'devnet')).map((m) => m.identity)).toEqual([OWNER])
     expect(calls).toEqual(['composite:repo'])
+  })
+
+  it("the owner's name, their repo and its chrome are ONE request, and answer the next read by owner", async () => {
+    const store = fixture(3)
+    Object.assign(store[DPNS]!.domain![0]!, { normalizedLabel: 'a11ce' })
+    const { sdk, calls } = fakeSdk(store)
+    const led = await readRepoChromeByLabel(sdk, FORGE, 'a11ce', 'demo', 'devnet')
+    expect(led?.repo).toEqual(REF)
+    expect(led?.starCount).toBe(2)
+    // Not asked: the owner's other names are the caller's to read.
+    expect(led?.ownerDomains).toBeNull()
+    expect((await led!.read!.all()).refUpdate).toHaveLength(4)
+    expect((await readMembershipsCached(sdk, REF, 'devnet')).map((m) => m.identity)).toEqual([OWNER])
+    expect(calls).toEqual(['composite:domain'])
+    expect(await readRepoChromeByLabel(sdk, FORGE, 'a11ce', 'dem', 'devnet')).toBeNull()
+    expect(await readRepoChromeByLabel(sdk, FORGE, 'n0b0dy', 'demo', 'devnet')).toBeNull()
   })
 
   it('a missing repo is null', async () => {

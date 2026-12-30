@@ -123,7 +123,7 @@ describe('the empty repo’s storage warning', () => {
     render(home([]))
     expect(host.textContent).toContain('No storage configured')
     role = 'writer'
-    render(home([]))
+    render({ ...home([]), config: { protectedPatterns: ['refs/tags/**'] } } as unknown as RepoHome)
     expect(host.textContent).toContain('No storage configured')
   })
 })
@@ -243,6 +243,25 @@ describe('the empty repo’s first-push steps', () => {
   })
 })
 
+describe('an empty private repo', () => {
+  const priv = (): RepoHome => {
+    const h = home([])
+    return { ...h, repo: { ...h.repo, visibility: 'private' } } as RepoHome
+  }
+
+  it('offers its owner to invite someone, and no one else', () => {
+    identity = OWNER
+    render(priv())
+    expect(q('empty-repo-invite')?.querySelector('a')?.getAttribute('href')).toMatch(/^\/repo\/settings\/.*#collaborators$/)
+    render(home([]))
+    expect(q('empty-repo-invite')).toBeNull()
+    identity = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
+    role = 'writer'
+    render(priv())
+    expect(q('empty-repo-invite')).toBeNull()
+  })
+})
+
 describe('the empty repo’s heading names its owner as the header does', () => {
   const heading = (): string => host.querySelector('section[aria-label="Empty repository"] h2')?.textContent ?? ''
 
@@ -334,16 +353,21 @@ describe('an empty repo an organization owns, for a member of it who cannot push
     expect(host.textContent).toContain('Push your code to get started.')
   })
 
-  it('leaves the steps alone for someone outside the organization, and on a repo a person owns', () => {
-    orgs.records = []
+  it('tells a writer outside the organization, or on a repo a person owns, that the first push to main is a maintainer’s', () => {
     role = 'writer'
+    for (const records of [[], [{ orgId: 'another-org' }]]) {
+      orgs.records = records
+      render({ ...home([]), config: { protectedPatterns: ['refs/heads/main'] } } as unknown as RepoHome)
+      expect(ask()).toBeNull()
+      expect(host.textContent).toContain('Only maintainers can push to main, so the first push is theirs. Then push your own branch and open a pull request.')
+      expect(pushLines()).toEqual([])
+    }
+  })
+
+  it('leaves a writer the push steps on a repo without a config, which protects nothing', () => {
+    role = 'writer'
+    orgs.records = []
     render(home([]))
-    expect(ask()).toBeNull()
-    expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
-    orgs.records = [{ orgId: 'another-org' }]
-    names.org = null
-    render(home([]))
-    expect(ask()).toBeNull()
     expect(pushLines()).toContainEqual(expect.stringContaining(' HEAD:refs/heads/main'))
   })
 

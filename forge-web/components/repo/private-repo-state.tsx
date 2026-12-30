@@ -6,6 +6,8 @@ import { BOT_READ_TEXT } from '@/lib/repo/members-writes'
 import { formatBytes, timeAgo } from '@/lib/view'
 import { useAsync } from '@/hooks/use-async'
 import { useSdk } from '@/hooks/use-sdk'
+import { useSearchParams } from '@/hooks/use-route'
+import { INVITE_PARAM } from '@/components/repo/invite-banner'
 import { Author } from '@/components/author'
 import { SignInButton } from '@/components/sign-in-button'
 import { Button } from '@/components/ui/button'
@@ -34,6 +36,8 @@ export function PrivateRepoState({
   access: 'signed-out' | 'outsider' | 'no-key' | 'locked' | 'bot'
 }): JSX.Element {
   const { sdk, ready } = useSdk(repoContractIds(repo))
+  // Opened from an invite link: the banner above says how to join.
+  const invited = useSearchParams().get(INVITE_PARAM) !== null
   const facts = useAsync(() => readPublicRepoFacts(sdk!, repo), [ready, repo.repoId], { enabled: ready && sdk !== null })
   return (
     <section
@@ -56,8 +60,10 @@ export function PrivateRepoState({
             'Private: contents are encrypted for members. Add your encryption key above to read them.'
           ) : access === 'bot' ? (
             `Private: contents are encrypted for members. ${BOT_READ_TEXT}`
+          ) : invited ? (
+            'Private: contents are encrypted for members.'
           ) : (
-            "Private: contents are encrypted for members. You're not one."
+            "Private: contents are encrypted for members. You're not one. To join, ask the owner for an invite link."
           )}
         </p>
       )}

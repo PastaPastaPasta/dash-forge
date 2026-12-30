@@ -20,7 +20,7 @@ import { repoHref } from '@/hooks/use-query-param'
 import type { ReloadHome } from '@/hooks/use-repo'
 import { useSdk } from '@/hooks/use-sdk'
 import { useWriteGuard } from '@/hooks/use-write-guard'
-import { readTipToCopy, readForkParent, repoKey, watchForkRun } from '@/lib/repo'
+import { readForkParent, readSyncManifests, readTipToCopy, repoKey, watchForkRun } from '@/lib/repo'
 import { neverPushed, type RepoHome } from '@/lib/view'
 
 /** `otherwise`: what the page shows of a repo with no default branch; also when the parent has none to copy. */
@@ -30,13 +30,18 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   const guard = useWriteGuard()
   const [open, setOpen] = useState(false)
   const isPublic = home.repo.visibility === 'public'
-  /** The parent, when it has the branch this fork lacks. */
+  const mine = identity === home.repo.ownerId
+  /** The parent, when it has the branch this fork lacks; `stuck`, for the owner: some of its packs have no copy a fork can point at. */
   const source = useAsync(
     async () => {
+      // The config is the last thing a new fork's set-up writes.
+      const setUp = home.config !== null
       const parent = await readForkParent(sdk!, home.repo)
-      return parent !== null && (await readTipToCopy(sdk!, parent, home.defaultBranch)) !== null ? parent : null
+      if (parent === null) return null
+      const [tip, plan] = await Promise.all([readTipToCopy(sdk!, parent, home.defaultBranch), mine && setUp ? readSyncManifests(sdk!, home.repo, parent).catch(() => null) : null])
+      return tip === null ? null : { parent, stuck: plan !== null && plan.unreferenceable.length > 0 }
     },
-    [ready, repoKey(home.repo), home.defaultBranch],
+    [ready, repoKey(home.repo), home.defaultBranch, mine, home.config !== null],
     { enabled: ready && sdk !== null && isPublic },
   )
   // The run may still be going, in another tab or behind this page (the reader pressed Back).
@@ -55,10 +60,9 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   if (!isPublic) return otherwise
   if (!source.settled) return <LoadingBlock label="Reading this fork" />
   if (source.error !== null) return <ErrorState message={source.error} cause={source.cause} onRetry={source.reload} />
-  const parent = source.data
-  if (parent === null) return otherwise
+  if (source.data === null) return otherwise
+  const { parent, stuck } = source.data
 
-  const mine = identity === home.repo.ownerId
   const original = repoHref('/repo', { owner: parent.ownerId, name: parent.name })
   const empty = neverPushed(home)
   return (
@@ -71,9 +75,9 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
           </h2>
         </div>
         <p className="text-dense text-anvil-600 dark:text-anvil-300">
-          {running && !open ? 'The copy is running in this browser. Keep its tab open; this page updates when it is done.' : mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
+          {running && !open ? 'The copy is running in this browser. Keep its tab open; this page updates when it is done.' : mine && stuck ? `Copying ${parent.name} stopped part-way, and it can't be finished here: some of ${parent.name}'s code has no stored copy a fork can use. Push the code from a clone instead.` : mine ? `Copying ${parent.name} stopped part-way. Pick up where it left off: nothing is paid for twice.` : `${parent.name} has not been fully copied here yet. All of its code is in the original.`}
         </p>
-        {running && !open ? null : (
+        {(running && !open) || (mine && stuck) ? null : (
           <div className="mt-3">
             {mine ? (
               <Button
@@ -95,7 +99,7 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
         )}
       </section>
       {mine || !empty ? (
-        <details className="text-dense">
+        <details className="text-dense" open={mine && stuck}>
           <summary className="hit-area w-fit cursor-pointer select-none text-anvil-600 hover:text-anvil-900 dark:text-anvil-300 dark:hover:text-anvil-50">
             {empty ? 'Push your own code instead' : 'See what is here so far'}
           </summary>

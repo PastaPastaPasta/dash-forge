@@ -125,7 +125,7 @@ function Activity({ me, owned, locked }: { me: string; owned: readonly Discovere
   else if (unread.length === 0)
     body = (
       <p className="flex items-center gap-2 text-dense text-anvil-600 dark:text-anvil-300" data-testid="home-caught-up">
-        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> {unreadTotal > 0 ? 'Nothing needs you right now.' : <>You&apos;re all caught up.</>}
+        <CheckCheck className="h-4 w-4 text-forge-600 dark:text-forge-400" aria-hidden /> {unreadTotal > 0 ? <>Nothing is waiting on you. What&apos;s new is below.</> : <>You&apos;re all caught up.</>}
       </p>
     )
   else body = <ThreadList threads={unread} states={states} onRead={onRead} testId="home-needs-you" />

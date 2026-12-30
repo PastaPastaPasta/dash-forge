@@ -97,6 +97,11 @@ export function ownerGuess(network: string, owner: string): string | null {
   return isIdentifier(owner) ? null : rememberedOwner(network, ownerDpnsName(owner))
 }
 
+/** The label of the `<label>.dash` name an owner segment writes, or null: an identity id, or a name elsewhere. */
+export function ownerLabel(owner: string): string | null {
+  return isIdentifier(owner) ? null : (/^([a-z0-9-]+)\.dash$/.exec(ownerDpnsName(owner))?.[1] ?? null)
+}
+
 /** Keep what `owner` resolved to for the next visit's {@link ownerGuess}. */
 export function keepOwner(network: string, owner: string, id: string | null): void {
   if (!isIdentifier(owner)) rememberOwner(network, ownerDpnsName(owner), id)

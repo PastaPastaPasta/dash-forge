@@ -471,7 +471,9 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
   const note = 'text-[12px] text-anvil-600 dark:text-anvil-300'
   // The steps are for whoever pushes here. Signed out, or with the role unread, the viewer may be
   // that person: folded. Anyone else has nothing to do with an empty repo.
-  const pushes = canConfigure || askOrg
+  // A writer cannot push to a protected default branch: the first push is a maintainer's.
+  const maintainerFirst = !askOrg && role === 'writer' && identity !== home.repo.ownerId && home.config !== null && branchProtected(home, shortBranch)
+  const pushes = (canConfigure && !maintainerFirst) || askOrg
   const mayPush = identity === null || failed
   // This browser's key was registered here with 12 words or an identity file, not by a wallet (an
   // older wallet grant is unlimited) nor pasted: `dg` takes the same words.
@@ -614,9 +616,13 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
         ) : orgAsk === 'pending' ? null : (
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <p className={note}>
-              {canConfigure ? 'Push your code to get started.' : 'Nothing has been pushed yet.'}
+              {maintainerFirst
+                ? `Nothing has been pushed yet. Only maintainers can push to ${shortBranch}, so the first push is theirs. Then push your own branch and open a pull request.`
+                : canConfigure
+                  ? 'Push your code to get started.'
+                  : 'Nothing has been pushed yet.'}
             </p>
-            {emptyEditAccess.allowed ? (
+            {emptyEditAccess.allowed && !maintainerFirst ? (
               <Link
                 href={repoHref('/repo/new', addr)}
                 className={buttonClass({ variant: 'primary', size: 'sm' })}
@@ -643,7 +649,15 @@ function EmptyRepoState({ home, addr, branch, reload }: { home: RepoHome; addr: 
       {waiting ? (
         <p className={`flex items-center gap-2 border-t border-anvil-100 pt-3 dark:border-anvil-850 ${note}`} role="status" data-testid="empty-repo-waiting">
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
-          Waiting for your first push. Your code shows here when it arrives.
+          {maintainerFirst ? 'Waiting for the first push. The code shows here when it arrives.' : 'Waiting for your first push. Your code shows here when it arrives.'}
+        </p>
+      ) : null}
+      {home.repo.visibility === 'private' && identity !== null && identity === home.repo.ownerId ? (
+        <p className={note} data-testid="empty-repo-invite">
+          Working with someone?{' '}
+          <Link href={`${repoHref('/repo/settings', addr)}#collaborators`} className="hit-area font-medium text-forge-700 underline dark:text-forge-400">
+            Invite them
+          </Link>
         </p>
       ) : null}
     </section>

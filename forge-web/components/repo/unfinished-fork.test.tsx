@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RepoHome } from '@/lib/view'
 
-const s = vi.hoisted(() => ({ identity: null as string | null, parent: null as unknown, tip: null as string | null, dialog: null as null | { finish: { name: string; onDone: () => void } }, fail: false, run: null as null | ((running: boolean) => void) }))
+const s = vi.hoisted(() => ({ identity: null as string | null, parent: null as unknown, tip: null as string | null, dialog: null as null | { finish: { name: string; onDone: () => void } }, fail: false, unreferenceable: [] as unknown[], run: null as null | ((running: boolean) => void) }))
 const SDK = {}
 vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a {...props} /> }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => ({ sdk: SDK, ready: true }) }))
@@ -30,6 +30,7 @@ vi.mock('@/lib/repo', async (orig) => ({
     return s.parent
   },
   readTipToCopy: async () => s.tip,
+  readSyncManifests: async () => ({ manifests: [], unreferenceable: s.unreferenceable }),
   watchForkRun: (_fork: unknown, onChange: (running: boolean) => void) => {
     s.run = onChange
     return () => undefined
@@ -46,7 +47,7 @@ const home = (branches: string[] = []): RepoHome =>
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
-  Object.assign(s, { identity: null, parent: { repoId: 'p', ownerId: 'them', name: 'proj', visibility: 'public', forge: { core: 'c' } }, tip: 'b'.repeat(40), dialog: null, fail: false })
+  Object.assign(s, { identity: null, parent: { repoId: 'p', ownerId: 'them', name: 'proj', visibility: 'public', forge: { core: 'c' } }, tip: 'b'.repeat(40), dialog: null, fail: false, unreferenceable: [] })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -73,6 +74,15 @@ describe('UnfinishedFork', () => {
     expect(s.dialog?.finish.name).toBe('my-fork')
     s.dialog?.finish.onDone()
     expect(reload).toHaveBeenCalledWith({ quiet: true })
+  })
+
+  it('does not offer to finish what no press can: the owner is told to push from a clone', async () => {
+    s.identity = 'me'
+    s.unreferenceable = [{}]
+    await render()
+    expect(host.textContent).toContain("it can't be finished here")
+    expect(host.textContent).not.toContain('Finish the fork')
+    expect(host.querySelector('details')?.open).toBe(true)
   })
 
   it('sends anyone else to the original, with what is here so far folded', async () => {

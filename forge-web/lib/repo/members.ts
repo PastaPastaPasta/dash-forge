@@ -41,7 +41,9 @@ export function roleOfMemberDoc(type: MemberDoc, doc: PlainDocument): Role | nul
 export interface MemberRepo {
   readonly repoId: string
   readonly role: Role
+  /** When its membership document was written, and by whom. */
   readonly createdAt: number
+  readonly addedBy: string
 }
 
 function toMembership(doc: PlainDocument, type: MemberDoc): Membership | null {
@@ -127,6 +129,12 @@ export function readMembershipsCached(
  */
 export function readMembershipsFresh(sdk: EvoSDK, repo: RepoRef, network: Network = DEFAULT_NETWORK): Promise<Membership[]> {
   return startMembersRead(sdk, repo, membersKey(network, repo))
+}
+
+/** Whether `identity` was handed a copy of a private repo's key at or after `since` (when they were made a member). */
+export async function holdsKeyShareSince(sdk: EvoSDK, repo: RepoRef, identity: string, since: number): Promise<boolean> {
+  const docs = await queryAllDocuments(sdk, repoSource(repo).repoQuery(DOC.repoKey, { where: [['memberId', '==', identity]], orderBy: [['memberId', 'asc']] }))
+  return docs.some((d) => typeof d['$createdAt'] === 'number' && d['$createdAt'] >= since)
 }
 
 /**
@@ -224,7 +232,7 @@ export async function readMemberRepoIds(
       })
       return docs.flatMap((d) => {
         const role = roleOfMemberDoc(type, d)
-        return role === null ? [] : [{ repoId: asIdentifierString(d['repoId']), role, createdAt: typeof d['$createdAt'] === 'number' ? d['$createdAt'] : 0 }]
+        return role === null ? [] : [{ repoId: asIdentifierString(d['repoId']), role, createdAt: typeof d['$createdAt'] === 'number' ? d['$createdAt'] : 0, addedBy: asIdentifierString(d['$ownerId']) }]
       })
     }),
   )

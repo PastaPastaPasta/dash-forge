@@ -187,23 +187,6 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
 
   return (
     <div className="space-y-3" data-testid="private-members">
-      <p className="flex items-center gap-1.5 text-dense text-anvil-600 dark:text-anvil-300" data-testid="key-epoch">
-        <KeyRound className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
-        {current === null ? (
-          'No key epoch yet.'
-        ) : (
-          <>
-            key epoch {current}
-            {anchor !== undefined && anchor.createdAt > 0 ? (
-              <>
-                {' '}
-                · {current === 0 ? 'created' : 'rotated'} {timeAgo(anchor.createdAt)} by <Author identityId={anchor.owner} link={false} />
-              </>
-            ) : null}
-          </>
-        )}
-      </p>
-
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
         {session.members.map((m) => (
           <div key={`${m.role}:${m.identity}`} className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850">
@@ -377,6 +360,23 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
         <MemberEnvPlanView flow={envFlow} />
       </ConfirmDialog>
       <MemberEnvOutcomeView home={home} flow={envFlow} />
+      <p className="flex items-center gap-1.5 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="key-epoch">
+        <KeyRound className="h-3.5 w-3.5 text-anvil-500 dark:text-anvil-400" aria-hidden />
+        {current === null ? (
+          'No repo key yet.'
+        ) : (
+          <>
+            Repo key
+            {anchor !== undefined && anchor.createdAt > 0 ? (
+              <>
+                {' '}
+                {current === 0 ? 'created' : 'rotated'} {timeAgo(anchor.createdAt)} by <Author identityId={anchor.owner} link={false} />
+              </>
+            ) : null}{' '}
+            · epoch {current}
+          </>
+        )}
+      </p>
       {steps.length > 0 ? (
         <ol className="space-y-0.5 text-[12px] text-anvil-500 dark:text-anvil-400" aria-live="polite">
           {steps.map((s, i) => (

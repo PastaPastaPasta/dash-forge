@@ -172,6 +172,7 @@ export function MergePanel({
   deleteBranch = null,
   closeIssues = null,
   onRunning,
+  leads = true,
   active = true,
   unmetRules = [],
   canBypass = false,
@@ -208,6 +209,8 @@ export function MergePanel({
   closeIssues?: CloseIssuesOption | null
   /** Told when a merge starts and ends here (the page keeps the panel mounted meanwhile). */
   onRunning?: (running: boolean) => void
+  /** Merging is the page's primary action (not while changes are requested). */
+  leads?: boolean
   /** False while the page keeps the panel mounted but hidden: no merge check runs meanwhile. */
   active?: boolean
   /** The branch rules the PR does not meet (`unmetRules`); empty: met, or no policy. */
@@ -735,7 +738,7 @@ export function MergePanel({
                 )}
               </select>
               <Button
-                variant={gate.bypassing && failure === null ? 'danger' : 'primary'}
+                variant={gate.bypassing && failure === null ? 'danger' : leads || failure !== null ? 'primary' : 'outline'}
                 onClick={onMergeClick}
                 loading={busy}
                 disabled={!unlockFirst && ((!gate.enabled && failure === null) || !methodAllowed || busy || newTip !== null || guard.disabledReason !== null || publicReader === null)}

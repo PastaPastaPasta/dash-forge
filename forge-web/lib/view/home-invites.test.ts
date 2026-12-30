@@ -30,6 +30,7 @@ import {
   INVITE_WINDOW_MS,
   MAX_INVITE_MARKS,
   freshConsents,
+  inviteHandled,
   inviteRepos,
   loadInviteMarks,
   markInviteHandled,
@@ -117,5 +118,14 @@ describe('handled marks', () => {
     expect(marks['R:X']).toBeUndefined()
     await clearInbox('testnet', 'ME')
     expect(await loadInviteMarks('testnet', 'ME')).toEqual({})
+  })
+})
+
+describe('inviteHandled', () => {
+  it('needs a mark, also for a consent whose time a node left out', () => {
+    const consent = { identity: 'I', createdAt: 0 } as Parameters<typeof inviteHandled>[2]
+    expect(inviteHandled({}, 'R', consent)).toBe(false)
+    expect(inviteHandled({ 'R:I': 5 }, 'R', { ...consent, createdAt: 5 })).toBe(true)
+    expect(inviteHandled({ 'R:I': 5 }, 'R', { ...consent, createdAt: 6 })).toBe(false)
   })
 })

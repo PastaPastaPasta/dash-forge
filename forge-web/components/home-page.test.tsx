@@ -153,7 +153,7 @@ describe('HomePage', () => {
     ])
     await render()
     expect(q('home-needs-you')).toBeNull()
-    expect(q('home-caught-up')?.textContent).toContain('Nothing needs you right now.')
+    expect(q('home-caught-up')?.textContent).toContain('Nothing is waiting on you.')
   })
 
   it('holds the lists until the unread threads are read, a short while at most, and never again once shown', async () => {

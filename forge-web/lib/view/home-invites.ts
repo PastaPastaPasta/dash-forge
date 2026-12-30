@@ -59,9 +59,15 @@ export function inviteRepos(owned: readonly DiscoveredRepo[], me: string, max = 
     .slice(0, max)
 }
 
+/** Whether the owner handled `consent` (dismissed it, or removed the member) since it was made. */
+export function inviteHandled(marks: InviteMarks, repoId: string, consent: ConsentRow): boolean {
+  const at = marks[markKey(repoId, consent.identity)]
+  return at !== undefined && at >= consent.createdAt
+}
+
 /** The consents of `repo` worth a row: not the owner's, recent, and not handled since they were made. */
 export function freshConsents(repo: DiscoveredRepo, consents: readonly ConsentRow[], marks: InviteMarks, now: number): ConsentRow[] {
-  return consents.filter((c) => c.identity !== repo.ownerId && c.createdAt >= now - INVITE_WINDOW_MS && !((marks[markKey(repo.key, c.identity)] ?? 0) >= c.createdAt))
+  return consents.filter((c) => c.identity !== repo.ownerId && c.createdAt >= now - INVITE_WINDOW_MS && !inviteHandled(marks, repo.key, c))
 }
 
 const consentsCache = new Map<string, { readonly at: number; readonly promise: Promise<ConsentRow[]> }>()

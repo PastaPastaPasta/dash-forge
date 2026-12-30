@@ -351,7 +351,7 @@ function ThreadRow({
         </p>
       </div>
       {unread ? (
-        <Button variant="ghost" size="sm" onClick={onRead} aria-label={`Mark read: ${thread.target ? `#${thread.target.number} ${thread.target.title}` : latest.kind === 'repoPublic' ? `${thread.repo.name} made public` : `pushes to ${thread.repo.name}`}`}>
+        <Button variant="ghost" size="sm" onClick={onRead} aria-label={`Mark read: ${thread.target ? `#${thread.target.number} ${thread.target.title}` : latest.access === true ? `your access to ${thread.repo.name}` : latest.kind === 'repoPublic' ? `${thread.repo.name} made public` : `pushes to ${thread.repo.name}`}`}>
           <CheckCheck className="h-3.5 w-3.5" aria-hidden /> <span className="hidden sm:inline">Read</span>
         </Button>
       ) : null}

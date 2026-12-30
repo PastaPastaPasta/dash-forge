@@ -17,6 +17,7 @@ const PARENT = { forge: { core: 'C', collab: 'L', community: 'M' }, repoId: 'PAR
 const s = vi.hoisted(() => ({
   identity: null as string | null,
   parent: null as unknown,
+  copied: new Set<string>() as ReadonlySet<string>,
   asked: [] as string[][],
   open: new Set<string>() as ReadonlySet<string> | null,
   answer: null as Promise<void> | null,
@@ -33,6 +34,8 @@ vi.mock('@/lib/repo', async (orig) => ({
     if (s.answer) await s.answer
     return s.open
   },
+  readForkParent: async () => s.parent,
+  copiedFromParent: async () => s.copied,
 }))
 
 import { RecentPushBanner } from './recent-push-banner'
@@ -63,6 +66,7 @@ beforeEach(() => {
   s.parent = null
   s.asked = []
   s.open = new Set()
+  s.copied = new Set()
   s.answer = null
   window.localStorage.clear()
   host = document.createElement('div')
@@ -127,6 +131,13 @@ describe('RecentPushBanner', () => {
     await render(h)
     const params = new URLSearchParams((q('recent-push-compare')?.getAttribute('href') ?? '').split('?')[1])
     expect([params.get('owner'), params.get('name'), params.get('head')]).toEqual(['PO', 'proj', `${h.repo.repoId}:feature/x`])
+  })
+
+  it("on a fork, offers nothing for a branch the fork only copied from its parent", async () => {
+    s.parent = PARENT
+    s.copied = new Set(['refs/heads/feature/x'])
+    await render(home({ forkOf: 'PARENTID' }))
+    expect(q('recent-pushes')).toBeNull()
   })
 
   it('a dismissal hides the banner and holds for that tip, without another read', async () => {

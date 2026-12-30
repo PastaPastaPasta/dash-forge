@@ -62,6 +62,14 @@ describe('recentPushes', () => {
     expect(recentPushes(h, ME, NOW)).toEqual([])
   })
 
+  it('offers nothing without a default branch to propose to, but still does when it has diverged', () => {
+    const base = (state: ResolvedRef['state']): ResolvedRef => ({ refName: 'refs/heads/main', refNameHash: 'main', state })
+    const mine = branch('feature', oid('b'))
+    expect(recentPushes(home([mine]), ME, NOW)).toEqual([])
+    expect(recentPushes(home([base({ state: 'unborn' }), mine]), ME, NOW)).toEqual([])
+    expect(recentPushes(home([base({ state: 'diverged', heads: [] }), mine]), ME, NOW).map((p) => p.branch)).toEqual(['feature'])
+  })
+
   it('offers nothing on a private or archived repo, nor from a home that holds the default branch alone', () => {
     const b = [MAIN, branch('feature', oid('b'))]
     expect(recentPushes(home(b, { repo: { visibility: 'private', repoId: 'REPO' } as RepoHome['repo'] }), ME, NOW)).toEqual([])

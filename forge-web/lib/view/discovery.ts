@@ -88,6 +88,8 @@ export interface DiscoveredRepo {
   readonly pushesKnown?: boolean
   /** Profile pages: the viewer's role in a repo it does not own. */
   readonly role?: Role
+  /** When the viewer was given that role, and by whom. */
+  readonly added?: { readonly at: number; readonly by: string }
 }
 
 export function fromRepoDoc(doc: RepoDoc, extra: Partial<Pick<DiscoveredRepo, 'stars' | 'issues' | 'pushedAt' | 'pushesKnown'>> = {}): DiscoveredRepo {
@@ -960,11 +962,14 @@ export async function listReposByOwner(
       where: [['$id', 'in', rows.map((r) => r.repoId)]],
       limit: rows.length,
     })
-    const roleOf = new Map(rows.map((r) => [r.repoId, r.role]))
+    const rowOf = new Map(rows.map((r) => [r.repoId, r]))
     return documents
       .map(toRepoDoc)
       .filter((doc) => doc.ownerId !== ownerId)
-      .map((doc) => ({ ...fromRepoDoc(doc), role: roleOf.get(doc.repoId) }))
+      .map((doc) => {
+        const row = rowOf.get(doc.repoId)
+        return { ...fromRepoDoc(doc), role: row?.role, ...(row !== undefined && row.addedBy !== '' ? { added: { at: row.createdAt, by: row.addedBy } } : {}) }
+      })
   }
 
   // Independent sources: one failing must not blank the other. Both failing is an error.

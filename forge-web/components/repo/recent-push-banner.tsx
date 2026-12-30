@@ -9,12 +9,14 @@
  *
  * Requests: none unless the viewer has such a branch (the candidates come from the home the page
  * already holds); then ONE composite answers whether a PR covers each (`coveredPushes`: one open,
- * or opened since the push), and nothing shows until it does. A dismissal holds for that branch at
+ * or opened since the push), on a fork beside whether each is only its parent's branch as the fork
+ * copied it (`copiedFromParent`), and nothing shows until both do. A dismissal holds for that branch at
  * that tip (localStorage, as GitHub's): a new push offers it again.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import type { EvoSDK } from '@dashevo/evo-sdk'
 import { GitBranch, GitPullRequest, X } from 'lucide-react'
 
 import { useAuth } from '@/contexts/auth-context'
@@ -22,7 +24,7 @@ import { useAsync } from '@/hooks/use-async'
 import { useRepoWriteGeneration } from '@/hooks/use-repo-chrome'
 import { useSdk } from '@/hooks/use-sdk'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
-import { coveredPushes, repoContractIds } from '@/lib/repo'
+import { copiedFromParent, coveredPushes, readForkParent, repoContractIds } from '@/lib/repo'
 import { branchParam, type RepoHome } from '@/lib/view'
 import { timeAgo } from '@/lib/view/format'
 import { recentPushKey, recentPushes, withDismissed, type RecentPush } from '@/lib/view/recent-push'
@@ -43,6 +45,13 @@ function readDismissed(): readonly string[] {
   } catch {
     return []
   }
+}
+
+/** The branches of `pushes` a PR covers, or a fork only copied from its parent. Null: not known. */
+async function notToOffer(sdk: EvoSDK, home: RepoHome, pushes: readonly RecentPush[]): Promise<ReadonlySet<string> | null> {
+  const parent = home.v2.forkOf === null ? null : await readForkParent(sdk, home.repo)
+  const [covered, copied] = await Promise.all([coveredPushes(sdk, home.repo, pushes), parent === null ? [] : copiedFromParent(sdk, parent, pushes)])
+  return covered === null ? null : new Set([...covered, ...copied])
 }
 
 export function RecentPushBanner({ home, addr, className }: { home: RepoHome; addr: RepoAddress; className?: string }): JSX.Element | null {
@@ -69,7 +78,7 @@ export function RecentPushBanner({ home, addr, className }: { home: RepoHome; ad
   // read depends on (no second read), and once every one is dismissed nothing is read at all.
   const asked = candidates.map((p) => `${p.refName}@${p.tip}`).join(',')
   const answer = useAsync(
-    () => sessionCached(`recentPushPulls:${network}:${repoId}:${asked}:${generation}`, ANSWER_TTL_MS, () => coveredPushes(sdk!, home.repo, candidates)),
+    () => sessionCached(`recentPushPulls:${network}:${repoId}:${asked}:${generation}`, ANSWER_TTL_MS, () => notToOffer(sdk!, home, candidates)),
     [ready, network, repoId, asked, generation],
     { enabled: ready && sdk !== null && pushes.length > 0 },
   )

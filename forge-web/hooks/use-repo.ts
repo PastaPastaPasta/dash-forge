@@ -181,12 +181,20 @@ export function onFound(sdk: EvoSDK, network: Network, browse: boolean, totals: 
 /** Told a repo as soon as its document is read, to start what the page reads next beside its home. */
 export type FoundRepo = (sdk: EvoSDK, repo: RepoRef, network: Network) => void
 
-function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs, also?: FoundRepo): HomeCacheEntry {
+/** A page's own first read, begun with a read of the home (never for a home from the cache). */
+export interface PageReads {
+  /** The home's read begins: what the page can read from its address alone. */
+  readonly start?: (sdk: EvoSDK, network: Network) => void
+  readonly found?: FoundRepo
+}
+
+function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs, page: PageReads = {}): HomeCacheEntry {
+  page.start?.(sdk, network)
   const onStage = startHomeStages(key)
   // This read's cache entry, made below: an early home is told only once the read has awaited.
   const told: { entry?: HomeCacheEntry } = {}
   const early = refs === 'default' ? (home: RepoHome): void => void (told.entry !== undefined && noteEarlyHome(key, told.entry, home)) : undefined
-  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals, also), { refs, onStage, early })
+  const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals, page.found), { refs, onStage, early })
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
   const scope = (home: RepoHome): ReadonlySet<string> | undefined => (home.refsPartial ? new Set(home.branches.map((b) => b.refName)) : undefined)
@@ -229,7 +237,7 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
   return entry
 }
 
-function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs, also?: FoundRepo): Promise<RepoHome | null> {
+function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, browse: boolean, totals: boolean, refs: RepoHomeRefs, page?: PageReads): Promise<RepoHome | null> {
   for (const key of homeCacheKeys(homeCacheKey(network, addr, refs))) {
     const hit = homeCache.get(key)
     if (hit !== undefined && Date.now() - hit.at < HOME_CACHE_TTL_MS) {
@@ -239,7 +247,7 @@ function loadRepoHomeCached(sdk: EvoSDK, network: Network, addr: RepoAddress, br
       if (fresh || hit.settled === undefined) return hit.promise
     }
   }
-  return startLoad(sdk, homeCacheKey(network, addr, refs), network, addr, browse, totals, refs, also).promise
+  return startLoad(sdk, homeCacheKey(network, addr, refs), network, addr, browse, totals, refs, page).promise
 }
 
 /** The cached settled home for an address, if any — wrapper disambiguates a cached
@@ -265,11 +273,11 @@ function lastGoodOf(keys: readonly string[]): { value: RepoHome | null } | undef
  * `browse`: the page reads code, so the repo's browse index starts loading with the refs.
  * `totals`: the page shows the rail, so its release count and repo size start with them too.
  * `refs`: which refs the home resolves ({@link RepoHomeRefs}).
- * `also`: told the repo as soon as it is found, on a read of the home (not from the cache).
+ * `page`: the page's own first read ({@link PageReads}).
  */
 export function useRepoHome(
   addr: RepoAddress,
-  { browse = false, totals = false, refs = 'all', also }: { readonly browse?: boolean; readonly totals?: boolean; readonly refs?: RepoHomeRefs; readonly also?: FoundRepo } = {},
+  { browse = false, totals = false, refs = 'all', page }: { readonly browse?: boolean; readonly totals?: boolean; readonly refs?: RepoHomeRefs; readonly page?: PageReads } = {},
 ): UseRepoResult {
   const { sdk, ready, network, status: sdkStatus, recoveries } = useSdk()
   const enabled = ready && sdk !== null && addr.owner !== '' && (addr.name !== '' || !!addr.repoId)
@@ -282,7 +290,7 @@ export function useRepoHome(
   const state = useAsync<RepoHome | null>(
     () =>
       retryWhileMissing(async () => {
-        const home = await loadRepoHomeCached(sdk!, network, addr, browse, totals, refs, also)
+        const home = await loadRepoHomeCached(sdk!, network, addr, browse, totals, refs, page)
         if (home === null && justCreated) for (const k of homeCacheKeys(key)) homeCache.delete(k)
         return home
       }, justCreated ? 8 : 0).catch((e: unknown) => {

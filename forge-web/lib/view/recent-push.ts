@@ -10,7 +10,8 @@
  *
  * Not offered: the default branch, tags, deleted or diverged branches, a branch whose tip is the
  * default branch's (nothing to compare), a branch someone else moved last, an archived repo (it
- * takes no new PR), a private repo (its PRs' branch hashes are keyed, so the open-PR check cannot
+ * takes no new PR), a repo without its default branch (nothing to propose to; a fork's copy did not
+ * finish), a private repo (its PRs' branch hashes are keyed, so the open-PR check cannot
  * read them), and a home that holds the default branch alone (`refsPartial`: a PR list whose
  * repo's ref updates are past one page; reading them all would cost the list requests).
  *
@@ -51,7 +52,9 @@ export function recentPushes(
 ): RecentPush[] {
   if (viewer === null || home.repo.visibility !== 'public' || home.refsPartial === true || home.config?.archived === true) return []
   const defaultRef = `refs/heads/${home.defaultBranch}`
-  const defaultTip = tipOf(home.branches.find((b) => b.refName === defaultRef))
+  const base = home.branches.find((b) => b.refName === defaultRef)
+  if (base === undefined || base.state.state === 'unborn') return []
+  const defaultTip = tipOf(base)
   const out: RecentPush[] = []
   for (const b of home.branches) {
     const st = b.state
@@ -65,8 +68,8 @@ export function recentPushes(
   return out.sort((a, b) => b.pushedAt - a.pushedAt || (a.refName < b.refName ? -1 : 1)).slice(0, RECENT_PUSH_MAX)
 }
 
-function tipOf(ref: ResolvedRef | undefined): string | null {
-  return ref?.state.state === 'resolved' ? ref.state.oid : null
+function tipOf(ref: ResolvedRef): string | null {
+  return ref.state.state === 'resolved' ? ref.state.oid : null
 }
 
 /** The key a dismissal is kept under: this repo's branch at this tip (a new push offers it again). */
