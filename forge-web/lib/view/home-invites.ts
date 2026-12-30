@@ -136,18 +136,18 @@ export function answeredConsents(members: readonly Pick<Membership, 'identity' |
 
 /**
  * Who agreed to join `repo` and waits to be added; those since added (or added
- * and removed) are marked handled here. Not `sure` when one still shows as the member they were
+ * and removed) are marked handled here. `unsure`: those who still show as the member they were
  * before they agreed again.
  */
-async function waitingIn(sdk: EvoSDK, network: Network, me: string, repo: RepoRef, consents: readonly ConsentRow[], marks: InviteMarks, now: number): Promise<{ readonly waiting: ConsentRow[]; readonly sure: boolean }> {
+async function waitingIn(sdk: EvoSDK, network: Network, me: string, repo: RepoRef, consents: readonly ConsentRow[], marks: InviteMarks, now: number): Promise<{ readonly waiting: ConsentRow[]; readonly unsure: ConsentRow[] }> {
   const fresh = freshConsents({ key: repo.repoId, ownerId: repo.ownerId }, consents, marks, now)
-  if (fresh.length === 0) return { waiting: [], sure: true }
+  if (fresh.length === 0) return { waiting: [], unsure: [] }
   const members = await readMembershipsCached(sdk, repo, network)
   const out = fresh.filter((c) => !members.some((m) => m.identity === c.identity))
   const removed = await removedSince(sdk, repo, out)
   const answered = answeredConsents(members, fresh)
   await markConsentsHandled(network, me, repo.repoId, [...answered, ...removed])
-  return { waiting: out.filter((c) => !removed.includes(c)), sure: answered.length + out.length === fresh.length }
+  return { waiting: out.filter((c) => !removed.includes(c)), unsure: fresh.filter((c) => !answered.includes(c) && !out.includes(c)) }
 }
 
 /**
@@ -192,7 +192,8 @@ export interface JoinRequest {
 
 /**
  * {@link readPendingInvites} for the notifications: of `repos` (mine, the first
- * {@link HOME_INVITE_REPOS}), read now; `read` says which were, so what is gone from them is known.
+ * {@link HOME_INVITE_REPOS}), read now; `read` says which were, so what is gone from them is known, but for
+ * `unsure` (`repoId:identity`), whose membership may be the one before they agreed again.
  */
 export async function readJoinRequests(
   sdk: EvoSDK,
@@ -201,24 +202,26 @@ export async function readJoinRequests(
   repos: readonly RepoLite[],
   marks: InviteMarks,
   now = Date.now(),
-): Promise<{ readonly rows: readonly JoinRequest[]; readonly read: ReadonlySet<string> }> {
+): Promise<{ readonly rows: readonly JoinRequest[]; readonly read: ReadonlySet<string>; readonly unsure: ReadonlySet<string> }> {
   const forge = NETWORKS[network].v2
   const read = new Set<string>()
-  if (forge === null || repos.length === 0) return { rows: [], read }
+  const unsure = new Set<string>()
+  if (forge === null || repos.length === 0) return { rows: [], read, unsure }
   const refs = new Map(repos.slice(0, HOME_INVITE_REPOS).map((repo) => [repo, { forge, repoId: repo.id, ownerId: repo.ownerId, name: repo.name, visibility: repo.private ? 'private' : 'public' } satisfies RepoRef] as const))
   const consents = consentsOf(sdk, forge, [...refs.values()], network, now, 0)
   const per = await Promise.all(
     [...refs].map(async ([repo, ref]): Promise<JoinRequest[]> => {
       try {
-        const { waiting, sure } = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
-        if (sure) read.add(repo.id)
+        const { waiting, unsure: stale } = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
+        read.add(repo.id)
+        for (const c of stale) unsure.add(`${repo.id}:${c.identity}`)
         return waiting.map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
       } catch {
         return []
       }
     }),
   )
-  return { rows: per.flat().sort((a, b) => b.at - a.at), read }
+  return { rows: per.flat().sort((a, b) => b.at - a.at), read, unsure }
 }
 
 function storeKey(network: Network, me: string): string {

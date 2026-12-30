@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const chain = vi.hoisted(() => ({ rows: [] as { repo: { id: string }; identity: string; at: number }[], read: new Set<string>(), mine: [] as string[], mineReads: 0 }))
+const chain = vi.hoisted(() => ({ rows: [] as { repo: { id: string }; identity: string; at: number }[], read: new Set<string>(), unsure: new Set<string>(), mine: [] as string[], mineReads: 0 }))
 vi.mock('./home-invites', async (orig) => ({
   ...(await orig<object>()),
-  readJoinRequests: async () => ({ rows: chain.rows, read: chain.read }),
+  readJoinRequests: async () => ({ rows: chain.rows, read: chain.read, unsure: chain.unsure }),
 }))
 vi.mock('../repo/members', async (orig) => ({
   ...(await orig<object>()),
@@ -28,7 +28,7 @@ const poll = (): Promise<void> => pollJoinRequests(sdk, 'testnet', 'ME', subs(),
 const stored = async (): Promise<[string, boolean][]> => (await loadItems('testnet', 'ME')).map((i) => [i.actor, i.read])
 
 beforeEach(() => {
-  Object.assign(chain, { rows: [], read: new Set(['R']), mine: [], mineReads: 0 })
+  Object.assign(chain, { rows: [], read: new Set(['R']), unsure: new Set(), mine: [], mineReads: 0 })
   resetMemoryStores()
 })
 
@@ -53,6 +53,10 @@ describe('pollJoinRequests', () => {
     await poll()
     expect(await stored()).toEqual([['X', true], ['Y', false]])
     chain.read = new Set(['R'])
+    chain.unsure = new Set(['R:Y'])
+    await poll()
+    expect(await stored()).toEqual([['X', true], ['Y', false]])
+    chain.unsure = new Set()
     await poll()
     expect(await stored()).toEqual([['X', true], ['Y', true]])
   })

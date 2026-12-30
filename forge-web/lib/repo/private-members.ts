@@ -1197,13 +1197,14 @@ export async function hasUsableEncryptionKey(sdk: EvoSDK, forge: EncKeyContracts
 
 /**
  * Share the write epoch's key with `memberId`, listed in a role that holds it. Never a silent no-op
- * for a node that still lists them otherwise; one with no encryption key yet gets it from the repair
- * check once they add one.
+ * for a node that still lists them otherwise. False for one with no encryption key yet: the repair
+ * check shares it once they add one.
  */
-export async function shareKeyWith(c: PrivateWriteContext, memberId: string, role: Role, intent: string): Promise<void> {
+export async function shareKeyWith(c: PrivateWriteContext, memberId: string, role: Role, intent: string): Promise<boolean> {
   await waitForMembers(c, (rows) => holds(rows, memberId, role))
-  if (!(await hasUsableEncryptionKey(c.sdk, c.repo.forge, memberId))) return
+  if (!(await hasUsableEncryptionKey(c.sdk, c.repo.forge, memberId))) return false
   await withFreshSession(c, (session) => wrapForMember(c, session, memberId, intent))
+  return true
 }
 
 /** Refuse (E306) a member who has no encryption key to share a private repo's key with. */

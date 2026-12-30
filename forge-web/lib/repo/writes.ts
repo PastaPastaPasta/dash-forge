@@ -1935,7 +1935,10 @@ export async function changeMemberRole(
     throw new Error(`they are no longer a ${from} here (their role changed meanwhile); reload the members and try again`)
   }
   // As the add refuses them: in a private repo a role without the key reads nothing.
-  if (keyed !== null && repo.visibility === 'private' && !holdsMembersKey(from) && holdsMembersKey(to)) await keyed.flows.requireEncryptionKey(sdk, repo, memberId)
+  if (keyed !== null && !holdsMembersKey(from) && holdsMembersKey(to)) {
+    if (repo.visibility === 'private') await keyed.flows.requireEncryptionKey(sdk, repo, memberId)
+    await keyed.flows.precheckAdd(keyed.c, memberId, to)
+  }
   if (keyed !== null && (from === 'maintainer' || to === 'maintainer')) {
     const base = intent ?? `members:role:${memberId}:${from}:${to}`
     if (to === 'maintainer') {
@@ -1999,7 +2002,7 @@ export async function changeMemberRole(
         if (s.kind === 'postKeys' && s.sent.sent.includes(memberId)) sent = true
       }, [{ identity: memberId, role: from }])
     }
-    if (!held && holdsNow) await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`)
+    if (!held && holdsNow && !(await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`))) return { ...granted, keyShared: false }
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)
   }
   return granted

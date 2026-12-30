@@ -36,7 +36,7 @@ export async function pollJoinRequests(sdk: EvoSDK, network: Network, me: string
   if (repos.length === 0) return
   const clears = inboxClears(network, me)
   const stopped = (): boolean => stop() || inboxClears(network, me) !== clears
-  const { rows, read } = await readJoinRequests(sdk, network, me, repos, await loadInviteMarks(network, me), now)
+  const { rows, read, unsure } = await readJoinRequests(sdk, network, me, repos, await loadInviteMarks(network, me), now)
   const items = await loadItems(network, me)
   const waiting = new Map(rows.map((r) => [joinItem(r).id, joinItem(r)]))
   // A full inbox drops its oldest read items: one older than all it keeps was here before.
@@ -48,7 +48,7 @@ export async function pollJoinRequests(sdk: EvoSDK, network: Network, me: string
     await idbUpdate<InboxItem>('inbox', key, (stored) => (stored === undefined ? [[key, item]] : []))
   }
   for (const item of items) {
-    if (item.joins !== true || item.read || waiting.has(item.id) || !read.has(item.repo.id)) continue
+    if (item.joins !== true || item.read || waiting.has(item.id) || !read.has(item.repo.id) || unsure.has(`${item.repo.id}:${item.actor}`)) continue
     if (stopped()) return
     const key = itemKey(network, me, item.id)
     await idbUpdate<InboxItem>('inbox', key, (stored) => (stored === undefined ? [] : [[key, { ...stored, read: true }]]))

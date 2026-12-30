@@ -60,7 +60,9 @@ vi.mock('./private-members', () => ({
   }),
   shareKeyWith: vi.fn(async (_c: unknown, id: string, role: string) => {
     flows.push(`share:${role}:${id}`)
+    return hasKey
   }),
+  precheckAdd: vi.fn(async () => undefined),
   rotateRepoKey: vi.fn(async (_c: unknown, exclude: string[]) => {
     flows.push(`rotate-excluding:${exclude.join(',')}`)
     return 1
@@ -228,6 +230,16 @@ describe('a role change in a private repo', () => {
     await changeMemberRole(sdk, auth, PRIVATE, BOB, 'bot', 'writer', 'p5', ops)
     expect(created).toEqual(['delete', 'writer'])
     expect(flows).toEqual([`share:writer:${BOB}`])
+  })
+
+  it('says so when a public repo\'s former bot has no key to share it with yet', async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }],
+    }
+    hasKey = false
+    expect((await changeMemberRole(sdk, auth, REPO, BOB, 'bot', 'writer', 'p6', ops)).keyShared).toBe(false)
   })
 })
 
