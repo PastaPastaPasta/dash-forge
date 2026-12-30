@@ -16,6 +16,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import type { EvoSDK } from '@dashevo/evo-sdk'
 import { GitBranch, GitPullRequest, X } from 'lucide-react'
 
 import { useAuth } from '@/contexts/auth-context'
@@ -46,6 +47,13 @@ function readDismissed(): readonly string[] {
   }
 }
 
+/** The branches of `pushes` a PR covers, or a fork only copied from its parent. Null: not known. */
+async function notToOffer(sdk: EvoSDK, home: RepoHome, pushes: readonly RecentPush[]): Promise<ReadonlySet<string> | null> {
+  const parent = home.v2.forkOf === null ? null : await readForkParent(sdk, home.repo)
+  const [covered, copied] = await Promise.all([coveredPushes(sdk, home.repo, pushes), parent === null ? [] : copiedFromParent(sdk, parent, pushes)])
+  return covered === null ? null : new Set([...covered, ...copied])
+}
+
 export function RecentPushBanner({ home, addr, className }: { home: RepoHome; addr: RepoAddress; className?: string }): JSX.Element | null {
   const { identity } = useAuth()
   const { sdk, ready, network } = useSdk(repoContractIds(home.repo))
@@ -70,11 +78,7 @@ export function RecentPushBanner({ home, addr, className }: { home: RepoHome; ad
   // read depends on (no second read), and once every one is dismissed nothing is read at all.
   const asked = candidates.map((p) => `${p.refName}@${p.tip}`).join(',')
   const answer = useAsync(
-    () => sessionCached(`recentPushPulls:${network}:${repoId}:${asked}:${generation}`, ANSWER_TTL_MS, async () => {
-        const parent = home.v2.forkOf === null ? null : await readForkParent(sdk!, home.repo)
-        const [covered, copied] = await Promise.all([coveredPushes(sdk!, home.repo, candidates), parent === null ? [] : copiedFromParent(sdk!, parent, candidates)])
-        return covered === null ? null : new Set([...covered, ...copied])
-      }),
+    () => sessionCached(`recentPushPulls:${network}:${repoId}:${asked}:${generation}`, ANSWER_TTL_MS, () => notToOffer(sdk!, home, candidates)),
     [ready, network, repoId, asked, generation],
     { enabled: ready && sdk !== null && pushes.length > 0 },
   )

@@ -82,6 +82,9 @@ describe('useThreadNewsAt', () => {
     expect(seen.at(-1)).toBeNull()
     await act(async () => useInboxStore.setState({ items: [item('a', 7, 5, true), item('b', 7, 9), item('c', 8, 20)] }))
     expect(seen.at(-1)).toBe(9)
+    // A post made public is told by a bundle the page never shows as news.
+    await act(async () => useInboxStore.setState({ items: [item('b', 7, 9), { ...item('d', 7, 30), kind: 'madePublic' as const }] }))
+    expect(seen.at(-1)).toBe(9)
     await act(async () => useInboxStore.setState({ items: [] }))
   })
 })

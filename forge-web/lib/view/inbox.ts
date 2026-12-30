@@ -190,14 +190,15 @@ export function accessThreadKey(repoId: string): string {
 /**
  * "@owner gave you Write access" for each repo of `subs` that made me a member, or changed my role,
  * within the last {@link BACKFILL_MS} and was not said yet (`said`: by repo id, the time of the last
- * one). Nothing on chain addresses an invitee, so this is how they learn they were added.
+ * one). Nothing on chain addresses an invitee, so this is how they learn they were added. Stored as
+ * a kind earlier builds draw (a row about the repo, leading to its home): they share the store.
  */
 export function accessItems(subs: Subscriptions, me: string, said: Readonly<Record<string, number>>, now: number): InboxItem[] {
   return subs.repos.flatMap(({ repo, reason, added }) => {
     if (added === undefined || reason === 'owner' || reason === 'watched' || reason === 'starred') return []
     if (added.by === me || added.at < now - BACKFILL_MS || (said[repo.id] ?? 0) >= added.at) return []
     const what = reason === 'bot' ? 'added you as a bot' : `gave you ${ROLE_LABEL[reason]} access`
-    return [{ id: `access:${repo.id}:${added.at}`, kind: 'access' as const, repo, what, actor: added.by, at: added.at, read: false }]
+    return [{ id: `access:${repo.id}:${added.at}`, kind: 'repoPublic' as const, access: true as const, repo, what, actor: added.by, at: added.at, read: false }]
   })
 }
 
@@ -272,7 +273,7 @@ export interface InboxPrefs {
 
 export const DEFAULT_PREFS: InboxPrefs = { stars: false, pushes: false }
 
-export type ItemKind = 'issue' | 'pull' | 'comment' | 'state' | 'review' | 'push' | 'madePublic' | 'repoPublic' | 'access'
+export type ItemKind = 'issue' | 'pull' | 'comment' | 'state' | 'review' | 'push' | 'madePublic' | 'repoPublic'
 
 /**
  * Why an item reached me beyond following its thread or repo (QW2-056); `author`: a review on a
@@ -294,6 +295,8 @@ export interface InboxItem {
   readonly read: boolean
   /** Why it reached me, when more than following (an earlier build stored none). */
   readonly reason?: ItemReason
+  /** A `repoPublic` item that says I was given access to the repo instead ({@link accessItems}). */
+  readonly access?: true
 }
 
 // ---------------------------------------------------------------------------
@@ -1872,7 +1875,7 @@ export function threadKeyOf(repoId: string, kind: 'issue' | 'pull', number: numb
 /** The thread an item belongs to (a repo's being made public, or adding me, is its own, apart from its pushes). */
 export function threadKey(item: InboxItem): string {
   if (item.target) return threadKeyOf(item.repo.id, item.target.kind, item.target.number)
-  if (item.kind === 'access') return accessThreadKey(item.repo.id)
+  if (item.access === true) return accessThreadKey(item.repo.id)
   return item.kind === 'repoPublic' ? `${item.repo.id}:repoPublic` : `${item.repo.id}:push`
 }
 

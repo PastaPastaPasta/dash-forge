@@ -52,8 +52,9 @@ export function recentPushes(
 ): RecentPush[] {
   if (viewer === null || home.repo.visibility !== 'public' || home.refsPartial === true || home.config?.archived === true) return []
   const defaultRef = `refs/heads/${home.defaultBranch}`
-  const defaultTip = tipOf(home.branches.find((b) => b.refName === defaultRef))
-  if (defaultTip === null) return []
+  const base = home.branches.find((b) => b.refName === defaultRef)
+  if (base === undefined || base.state.state === 'unborn') return []
+  const defaultTip = tipOf(base)
   const out: RecentPush[] = []
   for (const b of home.branches) {
     const st = b.state
@@ -67,8 +68,8 @@ export function recentPushes(
   return out.sort((a, b) => b.pushedAt - a.pushedAt || (a.refName < b.refName ? -1 : 1)).slice(0, RECENT_PUSH_MAX)
 }
 
-function tipOf(ref: ResolvedRef | undefined): string | null {
-  return ref?.state.state === 'resolved' ? ref.state.oid : null
+function tipOf(ref: ResolvedRef): string | null {
+  return ref.state.state === 'resolved' ? ref.state.oid : null
 }
 
 /** The key a dismissal is kept under: this repo's branch at this tip (a new push offers it again). */

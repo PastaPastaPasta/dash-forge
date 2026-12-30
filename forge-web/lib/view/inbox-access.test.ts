@@ -13,7 +13,7 @@ describe('accessItems', () => {
   it('says once who gave me which access, leading to its own thread', () => {
     const [item, ...rest] = accessItems(subs('writer', { at, by: 'OWNER' }), 'ME', {}, NOW)
     expect(rest).toEqual([])
-    expect(item).toEqual({ id: `access:R:${at}`, kind: 'access', repo, what: 'gave you Write access', actor: 'OWNER', at, read: false })
+    expect(item).toEqual({ id: `access:R:${at}`, kind: 'repoPublic', access: true, repo, what: 'gave you Write access', actor: 'OWNER', at, read: false })
     expect(threadKey(item!)).toBe(accessThreadKey('R'))
     expect(isMarkedRead(item!, new Map([[accessThreadKey('R'), at]]))).toBe(true)
     expect(accessItems(subs('writer', { at, by: 'OWNER' }), 'ME', { R: at }, NOW)).toEqual([])

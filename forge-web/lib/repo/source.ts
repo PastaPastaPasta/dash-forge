@@ -69,7 +69,7 @@ function build(dataContractId: string, documentTypeName: string, shape: QuerySha
 }
 
 /** The {@link RepoSource} for `repo`. Cheap: a few closures, no I/O. */
-export function repoSource(repo: RepoRef): RepoSource {
+export function repoSource(repo: Pick<RepoRef, 'forge' | 'repoId'>): RepoSource {
   const repoQuery = (type: string, shape: QueryShape = {}): DocumentQuery =>
     build(contractOf(repo.forge, type), type, {
       ...shape,

@@ -30,15 +30,16 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   const guard = useWriteGuard()
   const [open, setOpen] = useState(false)
   const isPublic = home.repo.visibility === 'public'
-  /** The parent, when it has the branch this fork lacks; `stuck`: some of its packs have no copy a fork can point at. */
+  const mine = identity === home.repo.ownerId
+  /** The parent, when it has the branch this fork lacks; `stuck`, for the owner: some of its packs have no copy a fork can point at. */
   const source = useAsync(
     async () => {
       const parent = await readForkParent(sdk!, home.repo)
       if (parent === null) return null
-      const [tip, plan] = await Promise.all([readTipToCopy(sdk!, parent, home.defaultBranch), readSyncManifests(sdk!, home.repo, parent).catch(() => null)])
+      const [tip, plan] = await Promise.all([readTipToCopy(sdk!, parent, home.defaultBranch), mine ? readSyncManifests(sdk!, home.repo, parent).catch(() => null) : null])
       return tip === null ? null : { parent, stuck: plan !== null && plan.unreferenceable.length > 0 }
     },
-    [ready, repoKey(home.repo), home.defaultBranch],
+    [ready, repoKey(home.repo), home.defaultBranch, mine],
     { enabled: ready && sdk !== null && isPublic },
   )
   // The run may still be going, in another tab or behind this page (the reader pressed Back).
@@ -60,7 +61,6 @@ export function UnfinishedFork({ home, reload, otherwise }: { home: RepoHome; re
   if (source.data === null) return otherwise
   const { parent, stuck } = source.data
 
-  const mine = identity === home.repo.ownerId
   const original = repoHref('/repo', { owner: parent.ownerId, name: parent.name })
   const empty = neverPushed(home)
   return (

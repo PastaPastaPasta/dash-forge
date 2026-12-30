@@ -255,6 +255,33 @@ describe('waiting to be added after accepting', () => {
     expect(opened.repos).toEqual(['R'])
   })
 
+  it('says nothing and marks nothing once the page is left while it waits for the key', async () => {
+    consentReads = ['consent1']
+    await renderOf(priv)
+    members = [{ identity: ME, role: 'writer', createdAt: 5_000 }]
+    await flush(INVITES_POLL_MS)
+    expect(q('invite-accepted')?.textContent).toBe('You were added. Opening the repo…')
+    act(() => root.render(<></>))
+    await flush(1_500 * 10)
+    expect(opened).toEqual({ repos: [], toasts: [], seen: [] })
+  })
+
+  it('starts over for another account, which is not told it was added', async () => {
+    consentReads = ['consent1']
+    await renderOf(priv)
+    members = [{ identity: ME, role: 'writer', createdAt: 5_000 }]
+    await flush(INVITES_POLL_MS)
+    expect(q('invite-accepted')?.textContent).toBe('You were added. Opening the repo…')
+    auth = { identity: 'B', signer: { identityId: 'B' }, locked: false, resuming: false }
+    await renderOf(priv)
+    await flush(1_500 * 10)
+    expect(q('invite-accepted')?.textContent).toMatch(/^You accepted\. Waiting for/)
+    expect(opened).toEqual({ repos: [], toasts: [], seen: [] })
+    const before = freshReads
+    await flush(INVITES_POLL_MAX_MS)
+    expect(freshReads).toBeGreaterThan(before)
+  })
+
   it('stops looking once the page closes, and never looks before they accept', async () => {
     consentReads = [null]
     await renderOf(priv)

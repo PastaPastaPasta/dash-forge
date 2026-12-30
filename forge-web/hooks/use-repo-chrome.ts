@@ -38,6 +38,20 @@ export type ViewerRole = Role | null
 
 const MINUTE = 60_000
 
+let roleChanges = 0
+const roleListeners = new Set<() => void>()
+
+/** The viewer's role somewhere changed without a write of theirs (an owner added them): read it again. */
+export function viewerRoleChanged(): void {
+  roleChanges += 1
+  for (const l of roleListeners) l()
+}
+
+function onRoleChange(listener: () => void): () => void {
+  roleListeners.add(listener)
+  return () => void roleListeners.delete(listener)
+}
+
 /**
  * The viewer's role; `known` once it is read (signed out resolves to null at once). A read
  * that failed is `failed`, never "not a member": `readViewerPermissions` answers null then.
@@ -50,14 +64,15 @@ export function useViewerRole(repo: RepoRef): {
 } {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
   const { identity } = useAuth()
+  const changes = useSyncExternalStore(onRoleChange, () => roleChanges, () => 0)
   const state = useAsync<ViewerRole>(
     () =>
-      sessionCached(`role:${network}:${repoKey(repo)}:${identity}`, 5 * MINUTE, async () => {
+      sessionCached(`role:${network}:${repoKey(repo)}:${identity}:${changes}`, 5 * MINUTE, async () => {
         const holdings = await readViewerPermissions(sdk!, repo, identity!, network)
         if (holdings === null) throw new Error("couldn't read this repo's members")
         return holdings.role
       }),
-    [ready, repoKey(repo), identity ?? '', network],
+    [ready, repoKey(repo), identity ?? '', network, changes],
     { enabled: ready && sdk !== null && identity !== null },
   )
   if (identity === null) return { role: null, known: true, failed: false, retry: state.reload }

@@ -295,11 +295,12 @@ export function useInboxActions(): {
 
 /**
  * When someone else last did something in this thread, as the inbox knows it (chain time), or null:
- * later than what the thread's page shows, the page is behind.
+ * later than what the thread's page shows, the page is behind. Posts made public are not news of
+ * the thread: the bundle that says so is not one of its documents.
  */
 export function useThreadNewsAt(repoId: string, kind: 'issue' | 'pull', number: number): number | null {
   const key = threadKeyOf(repoId, kind, number)
-  return useInboxStore((s) => s.items.reduce<number | null>((at, i) => (threadKey(i) === key && i.at > (at ?? 0) ? i.at : at), null))
+  return useInboxStore((s) => s.items.reduce<number | null>((at, i) => (i.kind !== 'madePublic' && threadKey(i) === key && i.at > (at ?? 0) ? i.at : at), null))
 }
 
 /**

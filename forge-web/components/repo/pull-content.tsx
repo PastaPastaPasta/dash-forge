@@ -158,6 +158,7 @@ import { useAsync } from '@/hooks/use-async'
 import { useMarkThreadSeen, useThreadNewsAt } from '@/hooks/use-inbox'
 import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useHeadProbe } from '@/hooks/use-head-probe'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
 import { useParam, repoHref, type RepoAddress } from '@/hooks/use-query-param'
@@ -326,8 +327,17 @@ export function PullContent({
   const replies = useRef<string[]>([])
   // Another tab's change, waited for by the next read only (a newer one replaces it).
   const otherTab = useRef<((t: PullThread) => boolean) | null>(null)
+  // What the page shows, kept when a re-read it started by itself fails.
+  const keep = useRef<{ readonly key: string; readonly thread: PullThread } | null>(null)
+  const pullKey = `${contentKey(home.repo)}:${number}`
   const { data, loading, error, reload } = useAsync<PullThread | MembersOnlyTarget | null>(
     async (stop) => {
+      const kept = keep.current?.key === pullKey ? keep.current.thread : null
+      keep.current = null
+      const orKept = (e: unknown): PullThread => {
+        if (kept === null) throw e
+        return kept
+      }
       current.current.aborted = true
       const signal = { aborted: false }
       current.current = signal
@@ -342,7 +352,7 @@ export function PullContent({
       const readNow = () => (refreshed.current ? loadPullOrMembersOnly(sdk!, home.repo, number, network, { fresh: true }) : loadPullFirst(sdk!, home.repo, number, network))
       // The page's first read started with the repo's own; one that failed is made again.
       const loadOrTarget = () => (refreshed.current ? null : takePullAhead(home.repo, number, network))?.catch(readNow) ?? readNow()
-      const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal)
+      const opened = await retryWhileMissing(loadOrTarget, justCreated ? 8 : 0, undefined, signal).catch(orKept)
       // A members-only PR this reader cannot open: its public facts, re-read only for a reply posted from it.
       if (opened !== null && isMembersOnlyTarget(opened)) {
         const t = await readTargetUntil(opened, loadOrTarget, replies.current, signal)
@@ -353,7 +363,7 @@ export function PullContent({
       let latest: PullThread | null = opened
       const load = async (): Promise<PullThread | null> => {
         if (signal.aborted) return latest
-        latest = await loadPullThread(sdk!, home.repo, number, network, { fresh: refreshed.current })
+        latest = await loadPullThread(sdk!, home.repo, number, network, { fresh: refreshed.current }).catch(orKept)
         return latest
       }
       const first = opened
@@ -424,10 +434,11 @@ export function PullContent({
   useEffect(() => {
     if (newsAt === null || seenAt === null || newsAt <= seenAt || newsAt <= newsRead.current) return
     newsRead.current = newsAt
+    keep.current = data === null || isMembersOnlyTarget(data) ? null : { key: pullKey, thread: data }
     refreshed.current = true
     otherTab.current = (t) => (threadSeenAt(t) ?? 0) >= newsAt
     reload()
-  }, [newsAt, seenAt, reload])
+  }, [newsAt, seenAt, reload, data, pullKey])
   // "Refresh" on the draft-still-landing note: wait for the mark again (bounded).
   const retryDraft = useCallback(() => {
     draftGate.retry()
@@ -477,6 +488,8 @@ function PullPage({
   const guard = useWriteGuard()
   // A hidden PR's conversation shows only after "Show it anyway" (RC2 MOD).
   const [threadRevealed, setThreadRevealed] = useState(false)
+  // The width the merge box merges at (a narrower screen hands the merge off).
+  const wide = useMinWidth(1024)
   const router = useRouter()
   const pathname = usePathname()
   const params = useSearchParams()
@@ -873,8 +886,8 @@ function PullPage({
     !nobodyElseReviews({ reviews: thread.approvals.summary.rows.length + (thread.verdicts?.approvals ?? 0) + (thread.verdicts?.changesRequested ?? 0), policy: thread.approvals.policy, members: thread.members, author: pull.author })
   const verdictTone = verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null
   const authorNextTone = nextStepTone(verdictTone, actions.unmetRules.length)
-  // One primary action: the merge for whoever may merge, until changes are requested; else the review.
-  const mergeLeads = actions.canMerge && !archived && !pull.state.draft && verdictTone !== 'changes'
+  // One primary action: the merge for whoever can merge here now; else the review.
+  const mergeLeads = actions.canMerge && wide && !archived && !pull.state.draft && actions.unmetRules.length === 0 && verdictTone !== 'changes'
   const authorNextBranch = pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)
   const authorNext = nextStepCopy(authorNextTone, repo.name, authorNextBranch, crossRepo)
   const nextInCard = authorNextStep && approvalsCard && tab === 'conversation' && !threadCollapsed
@@ -2454,7 +2467,7 @@ function PullPage({
                     {`The head commit is already on ${base}: "Mark as merged (done elsewhere)" records that merge. It moves no code, and it is final.`}
                     {actions.unmetRules.length > 0 ? ' The branch rules are not met, so recording it is a bypass, recorded on the PR.' : ''}
                   </p>
-                ) : actions.mergeHint !== null && !authorNextStep && !(caps.canMerge && actions.baseProtected && pull.headOid !== '') ? (
+                ) : actions.mergeHint !== null && !authorNextStep && !(caps.canMerge && actions.baseProtected && pull.headOid !== '' && !pull.state.draft) ? (
                   <p className="mt-2 text-[12px] text-anvil-500 dark:text-anvil-400">{actions.mergeHint}</p>
                 ) : null}
                 {reopenBlocked !== null && actions.canCloseReopen ? (

@@ -19,8 +19,8 @@ import { queryDocumentsWithProof } from '../sdk'
 import { compositeOf, docsAt, queryComposite, siblingOf, type CompositeSub } from '../sdk/composite'
 import { homographSafe, prefetchDpnsNames } from './dpns'
 
-/** Comments one PR read takes at first. */
-const PAGE = 100
+/** Documents one PR read takes of each list at first. */
+export const PULL_DOCS_PAGE = 100
 
 /** One PR's documents: each list its first page, which is all of them when shorter than {@link PULL_DOCS_PAGE}. */
 export interface PullDocs {
@@ -38,25 +38,23 @@ export interface PullDocs {
   readonly members: { readonly maintainers: readonly PlainDocument[]; readonly writers: readonly PlainDocument[]; readonly generation: number } | null
 }
 
-export const PULL_DOCS_PAGE = PAGE
-
 /** What hangs off the patch, which is the page or the sub-query `source`: five sub-queries, in this order. */
 function threadSubs(forge: ForgeIds, source?: number): CompositeSub[] {
   const sub = (documentType: string, field: 'targetId' | 'patchId' = 'targetId'): CompositeSub => ({
     documentType,
     dataContractId: contractOf(forge, documentType),
     bind: { ...(source === undefined ? {} : { source }), sourceProperty: '$id', field },
-    limit: PAGE,
+    limit: PULL_DOCS_PAGE,
   })
   return [sub(DOC.comment), sub(DOC.event), sub(DOC.authorEvent), sub(DOC.review, 'patchId'), sub(DOC.transition)]
 }
 
 /** The repo's label definitions, by name. */
-const labelsQuery = (repo: Pick<RepoRef, 'forge' | 'repoId'>) => repoSource(repo as RepoRef).repoQuery(DOC.label, { orderBy: [['name', 'asc'], ['$createdAt', 'asc']] })
+const labelsQuery = (repo: Pick<RepoRef, 'forge' | 'repoId'>) => repoSource(repo).repoQuery(DOC.label, { orderBy: [['name', 'asc'], ['$createdAt', 'asc']] })
 
 /** PR `number` of `repo` with its thread, and the repo's labels, members and branch policies. Null when there is none. */
 export async function readPullDocs(sdk: EvoSDK, repo: Pick<RepoRef, 'forge' | 'repoId'>, number: number): Promise<PullDocs | null> {
-  const source = repoSource(repo as RepoRef)
+  const source = repoSource(repo)
   const members = (type: string): CompositeSub => siblingOf(source.repoQuery(type, { orderBy: [['memberId', 'asc']] }))
   const generation = membersGeneration()
   const res = await queryComposite(
@@ -116,7 +114,7 @@ export async function readPullDocsAt(sdk: EvoSDK, network: Network, addr: RepoAd
       // As the repo's name: the first number from `number` on, checked below.
       { documentType: DOC.patch, dataContractId: contractOf(forge, DOC.patch), bind: ofRepo, where: [['number', '>=', number]], orderBy: [['repoId', 'asc'], ['number', 'asc']], limit: 1 },
       ...threadSubs(forge, patchAt),
-      { documentType: DOC.policy, dataContractId: contractOf(forge, DOC.policy), bind: ofRepo, orderBy: [['repoId', 'asc'], ['$createdAt', 'asc']], limit: PAGE },
+      { documentType: DOC.policy, dataContractId: contractOf(forge, DOC.policy), bind: ofRepo, orderBy: [['repoId', 'asc'], ['$createdAt', 'asc']], limit: PULL_DOCS_PAGE },
     ]),
     { plainFallback: false },
   )
@@ -127,7 +125,7 @@ export async function readPullDocsAt(sdk: EvoSDK, network: Network, addr: RepoAd
   const repoId = asIdentifierString(repo['$id'])
   // Platform takes no lookup on the labels' index, so they follow, beside the names the thread shows.
   const people = [patch, ...docs(0), ...docs(1), ...docs(2), ...docs(3), ...docs(4)].map((d) => asIdentifierString(d['$ownerId']))
-  const [labels] = await Promise.all([queryDocumentsWithProof(sdk, { ...labelsQuery({ forge, repoId }), limit: PAGE }), prefetchDpnsNames(sdk, people, network)])
+  const [labels] = await Promise.all([queryDocumentsWithProof(sdk, { ...labelsQuery({ forge, repoId }), limit: PULL_DOCS_PAGE }), prefetchDpnsNames(sdk, people, network)])
   return {
     repoId,
     number,

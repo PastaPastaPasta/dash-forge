@@ -35,6 +35,7 @@ import { inviteHandled, loadInviteMarks } from '@/lib/view/home-invites'
 import { toast } from '@/hooks/use-toasts'
 import { usePollWhileVisible } from '@/hooks/use-poll-while-visible'
 import { refreshPrivateHome } from '@/hooks/use-private-home'
+import { viewerRoleChanged } from '@/hooks/use-repo-chrome'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
@@ -127,32 +128,44 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
     [ready, repo.repoId, identity ?? '', network],
     { enabled: applies && ready && sdk !== null },
   )
-  // Once accepted here, only a read that finds them a member changes what the banner says.
-  const shown: Standing | null = accepted && standing.data !== 'member' ? 'accepted' : standing.data
   // The owner adds them from another browser: look for it while this page is open, then show the
   // repo as a member sees it, without a reload.
-  const [joined, setJoined] = useState<Role | null>(null)
-  const looking = useRef(false)
+  const who = `${network}:${repo.repoId}:${identity ?? ''}`
+  const [added, setAdded] = useState<{ readonly who: string; readonly done: boolean } | null>(null)
+  const joined = added?.who === who ? added : null
+  // Once accepted here, only a read that finds them a member changes what the banner says.
+  const shown: Standing | null = joined?.done === true ? 'member' : accepted && standing.data !== 'member' ? 'accepted' : standing.data
+  const looking = useRef<AbortSignal | null>(null)
+  const visit = useRef(new AbortController())
+  useEffect(() => {
+    const here = new AbortController()
+    visit.current = here
+    setAdded(null)
+    return () => here.abort()
+  }, [who])
   const look = async (): Promise<void> => {
-    if (looking.current || joined !== null || sdk === null || identity === null) return
-    looking.current = true
+    const { signal } = visit.current
+    if (looking.current === signal || signal.aborted || sdk === null || identity === null) return
+    looking.current = signal
     try {
       const mine = (await readMembershipsFresh(sdk, repo, network)).find((m) => m.identity === identity)
-      if (mine === undefined) return
-      setJoined(mine.role)
+      if (mine === undefined || signal.aborted) return
+      setAdded({ who, done: false })
       // The add writes the membership first and the member's copy of the key a moment later.
       if (repo.visibility === 'private' && mine.role !== 'bot') {
-        await retryUntil(() => holdsKeyShareSince(sdk, repo, identity, mine.createdAt).catch(() => false), Boolean, KEY_SHARE_ATTEMPTS)
+        await retryUntil(() => holdsKeyShareSince(sdk, repo, identity, mine.createdAt).catch(() => false), Boolean, KEY_SHARE_ATTEMPTS, undefined, signal)
       }
+      if (signal.aborted) return
       void markThreadSeen(network, identity, accessThreadKey(repo.repoId), Math.max(Date.now(), mine.createdAt)).catch(() => undefined)
       toast({ tone: 'ok', title: `You have ${ROLE_LABEL[mine.role]} access to ${repo.name} now` })
       if (repo.visibility === 'private') refreshPrivateHome(repo)
-      standing.reload()
+      viewerRoleChanged()
+      setAdded({ who, done: true })
     } catch {
       // Read again on the next round.
-      setJoined(null)
+      if (!signal.aborted) setAdded(null)
     } finally {
-      looking.current = false
+      if (looking.current === signal) looking.current = null
     }
   }
   usePollWhileVisible(applies && ready && sdk !== null && shown === 'accepted', () => void look(), shown)
