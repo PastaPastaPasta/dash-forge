@@ -43,7 +43,7 @@ export async function pollJoinRequests(sdk: EvoSDK, network: Network, me: string
   const floor = items.length >= MAX_ITEMS ? Math.min(...items.map((i) => i.at)) : -Infinity
   for (const item of waiting.values()) {
     if (stopped()) return
-    if (item.at < now - BACKFILL_MS || item.at < floor) continue
+    if (item.at < now - BACKFILL_MS || item.at <= floor) continue
     const key = itemKey(network, me, item.id)
     await idbUpdate<InboxItem>('inbox', key, (stored) => (stored === undefined ? [[key, item]] : []))
   }
