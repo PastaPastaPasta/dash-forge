@@ -276,8 +276,9 @@ export function roleChangeCost(from: Role, to: Role): CostPreview {
 }
 
 /**
- * The cost shown before a role change in a public repo with members-only content: the document
- * swap, then what the key does. To Bot from a role that holds the key: a rotation without them,
+ * The cost shown before a role change in a private repo, or a public one with members-only content:
+ * the document swap, then what the key does. From maintainer: their epochs re-anchored and a
+ * rotation they are part of. To Bot from a role that holds the key: a rotation without them,
  * then the bot's post key; from Bot to one that holds it: a wrap. The swap alone when the session
  * or this browser's key is not there to plan with, or for any other change.
  */
@@ -295,6 +296,14 @@ export function keyedRoleChangeCost(
   if (to === 'bot' && holdsMembersKey(from)) {
     try {
       return sumPreviews([swap, rotationCost(planRotation(session, self, [member], forge, held)), postKeyLettersCost(1)])
+    } catch {
+      return swap
+    }
+  }
+  if (from === 'maintainer') {
+    try {
+      const plan = planRotation(session, self, [], forge, held, chainFrom(session, member, from))
+      return sumPreviews([swap, removalCost(session, self, member, from, plan)])
     } catch {
       return swap
     }
@@ -1177,6 +1186,11 @@ async function wrapForMember(c: PrivateWriteContext, session: PrivateSession, me
 export async function hasUsableEncryptionKey(sdk: EvoSDK, forge: EncKeyContracts, id: string): Promise<boolean> {
   const keys = await fetchIdentityKeys(sdk, id)
   return keys !== null && usableEncryptionKey(keys, forge.core, forge.user) !== null
+}
+
+/** Refuse (E306) a member who has no encryption key to share a private repo's key with. */
+export async function requireEncryptionKey(sdk: EvoSDK, repo: RepoRef, memberId: string): Promise<void> {
+  if (!(await hasUsableEncryptionKey(sdk, repo.forge, memberId))) throw new PrivateMembersError(`${short(memberId)} has no encryption key yet`, 'E306')
 }
 
 /** Poll the membership (uncached) until `ok` holds for it; returns that membership. */

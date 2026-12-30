@@ -49,11 +49,13 @@ export function PrivateRepoState({
         <Lock className="h-5 w-5 text-anvil-500 dark:text-anvil-400" aria-hidden />
         <h2 className="text-prose font-mono">{repo.name || addr.name}</h2>
       </div>
-      {access === 'locked' ? <BuildIntegrityNotice className="mb-3" /> : null}
       {access === 'signed-out' ? (
         <SignedOutNote />
       ) : access === 'locked' ? (
-        <UnlockMore title="Unlock to view this private repo" testId="private-unlock" />
+        <>
+          <UnlockMore title="Unlock to view this private repo" testId="private-unlock" />
+          <BuildIntegrityNotice className="mt-3" />
+        </>
       ) : (
         <p className="text-dense text-anvil-700 dark:text-anvil-200">
           {access === 'no-key' ? (

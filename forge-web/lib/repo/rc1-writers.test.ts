@@ -365,7 +365,7 @@ describe('RC2 member roles: every gated write claims its role (r), proved by the
     present.add('writer') // their writer document, holding role 1 (writer)
     await expect(changeMemberRole(sdk, auth(ALICE), REPO, BOB, 'triage', 'writer')).rejects.toThrow(/no longer a triage/)
     await expect(changeMemberRole(sdk, auth(BOB), REPO, BOB, 'writer', 'triage')).rejects.toThrow(/owner/)
-    await expect(changeMemberRole(sdk, auth(ALICE), { ...REPO, visibility: 'private' }, BOB, 'writer', 'triage')).rejects.toThrow(/private/)
+    await expect(changeMemberRole(sdk, auth(ALICE), { ...REPO, visibility: 'private' }, BOB, 'writer', 'triage')).rejects.toThrow(/private repo can only be given another role/)
     expect(creates).toHaveLength(0)
   })
 

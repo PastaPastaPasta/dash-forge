@@ -8,16 +8,21 @@
  * What the owner handled here (dismissed on the home, or removed the member in Settings) is kept
  * in the inbox's IndexedDB store, per network and identity like the rest of the inbox, so "Sign
  * out" clears it too. A consent made after that mark (they withdrew and accepted
- * again) shows again. A removal made elsewhere (dg, another browser) leaves no mark here: their
- * standing consent shows again until it is older than {@link INVITE_WINDOW_MS}.
+ * again) shows again. A removal made elsewhere (dg, another browser) leaves no mark here, so one is
+ * made when this browser reads them as a member, and in a private repo their copy of its key says
+ * they were added after they agreed. Without either (a public repo, added and removed elsewhere)
+ * their standing consent shows until it is older than {@link INVITE_WINDOW_MS}.
  */
 
 import type { EvoSDK } from '@dashevo/evo-sdk'
 
 import { NETWORKS, type Network } from '../constants'
 import { idbGet, idbUpdate } from '../idb'
-import { readConsentRows, readMembershipsCached, type ConsentRow, type RepoRef } from '../repo'
+import type { ForgeIds } from '../deployments'
+import type { Membership } from '../rules/v2'
+import { holdsKeyShareSince, readConsentRows, readConsentRowsOfRepos, readMembershipsCached, type ConsentRow, type RepoRef } from '../repo'
 import type { DiscoveredRepo } from './discovery'
+import type { RepoLite } from './mine'
 
 /** Settings → Members opened for this invitee (an identity id): their pending row is brought into view. */
 export const INVITEE_PARAM = 'invitee'
@@ -66,27 +71,78 @@ export function inviteHandled(marks: InviteMarks, repoId: string, consent: Conse
 }
 
 /** The consents of `repo` worth a row: not the owner's, recent, and not handled since they were made. */
-export function freshConsents(repo: DiscoveredRepo, consents: readonly ConsentRow[], marks: InviteMarks, now: number): ConsentRow[] {
+export function freshConsents(repo: Pick<DiscoveredRepo, 'key' | 'ownerId'>, consents: readonly ConsentRow[], marks: InviteMarks, now: number): ConsentRow[] {
   return consents.filter((c) => c.identity !== repo.ownerId && c.createdAt >= now - INVITE_WINDOW_MS && !inviteHandled(marks, repo.key, c))
 }
 
 const consentsCache = new Map<string, { readonly at: number; readonly promise: Promise<ConsentRow[]> }>()
 
-function consentsCached(sdk: EvoSDK, ref: RepoRef, network: Network, now: number): Promise<ConsentRow[]> {
-  const key = `${network}:${ref.repoId}`
-  const hit = consentsCache.get(key)
-  if (hit !== undefined && now - hit.at < CONSENTS_TTL_MS) return hit.promise
-  const promise = readConsentRows(sdk, ref)
-  consentsCache.set(key, { at: now, promise })
-  promise.catch(() => {
-    if (consentsCache.get(key)?.promise === promise) consentsCache.delete(key)
+/** Each repo's consents, those read less than `maxAge` ago from the cache, the rest by one query where they fit in its page. */
+function consentsOf(sdk: EvoSDK, forge: ForgeIds, repos: readonly RepoRef[], network: Network, now: number, maxAge: number): Map<string, Promise<ConsentRow[]>> {
+  const keyOf = (id: string): string => `${network}:${id}`
+  const stale = repos.filter((r) => {
+    const hit = consentsCache.get(keyOf(r.repoId))
+    return hit === undefined || now - hit.at >= maxAge
   })
-  return promise
+  const together = stale.length > 1 ? readConsentRowsOfRepos(sdk, forge, stale.map((r) => r.repoId)).catch(() => null) : Promise.resolve(null)
+  for (const ref of stale) {
+    const key = keyOf(ref.repoId)
+    const promise = together.then((by) => by?.get(ref.repoId) ?? readConsentRows(sdk, ref))
+    consentsCache.set(key, { at: now, promise })
+    promise.catch(() => {
+      if (consentsCache.get(key)?.promise === promise) consentsCache.delete(key)
+    })
+  }
+  return new Map(repos.map((r) => [r.repoId, consentsCache.get(keyOf(r.repoId))!.promise]))
 }
 
 /** Test hook: forget the cached consents. */
 export function resetInviteCache(): void {
   consentsCache.clear()
+  notHeldAt.clear()
+}
+
+/** Consents whose author held no key share when last looked, so a waiting person costs no read on every poll. */
+const notHeldAt = new Map<string, number>()
+const NOT_HELD_TTL_MS = 10 * 60_000
+const heldKey = (repo: RepoRef, c: ConsentRow): string => `${repo.repoId}:${c.identity}:${c.createdAt}`
+
+/**
+ * Of `consents` (of people who are not members), those who were given a copy of private `repo`'s
+ * key after they agreed: they were added, then removed somewhere else.
+ */
+export async function removedSince(sdk: EvoSDK, repo: RepoRef, consents: readonly ConsentRow[]): Promise<ConsentRow[]> {
+  if (repo.visibility !== 'private') return []
+  const now = Date.now()
+  const held = await Promise.all(
+    consents.map(async (c) => {
+      const key = heldKey(repo, c)
+      if (now - (notHeldAt.get(key) ?? -Infinity) < NOT_HELD_TTL_MS) return false
+      const holds = await holdsKeyShareSince(sdk, repo, c.identity, c.createdAt).catch(() => null)
+      if (holds === false) notHeldAt.set(key, now)
+      return holds === true
+    }),
+  )
+  return consents.filter((_, i) => held[i])
+}
+
+/**
+ * The consents that `members` answer: made before the membership they led to. A membership older
+ * than the consent answers an earlier one (a list read before they were removed and agreed again).
+ */
+export function answeredConsents(members: readonly Pick<Membership, 'identity' | 'createdAt'>[], consents: readonly ConsentRow[]): ConsentRow[] {
+  return consents.filter((c) => members.some((m) => m.identity === c.identity && m.createdAt >= c.createdAt))
+}
+
+/** Who agreed to join `repo` and waits to be added; those since added (or added and removed) are marked handled here. */
+async function waitingIn(sdk: EvoSDK, network: Network, me: string, repo: RepoRef, consents: readonly ConsentRow[], marks: InviteMarks, now: number): Promise<ConsentRow[]> {
+  const fresh = freshConsents({ key: repo.repoId, ownerId: repo.ownerId }, consents, marks, now)
+  if (fresh.length === 0) return []
+  const members = await readMembershipsCached(sdk, repo, network)
+  const out = fresh.filter((c) => !members.some((m) => m.identity === c.identity))
+  const removed = await removedSince(sdk, repo, out)
+  await markConsentsHandled(network, me, repo.repoId, [...answeredConsents(members, fresh), ...removed])
+  return out.filter((c) => !removed.includes(c))
 }
 
 /**
@@ -103,14 +159,13 @@ export async function readPendingInvites(
 ): Promise<PendingInviteRow[]> {
   const forge = NETWORKS[network].v2
   if (forge === null) return []
+  const refs = new Map(inviteRepos(owned, me).map((repo) => [repo, { forge, repoId: repo.key, ownerId: repo.ownerId, name: repo.slug, visibility: repo.visibility } satisfies RepoRef] as const))
+  const consents = consentsOf(sdk, forge, [...refs.values()], network, now, CONSENTS_TTL_MS)
   const per = await Promise.all(
-    inviteRepos(owned, me).map(async (repo): Promise<PendingInviteRow[]> => {
-      const ref: RepoRef = { forge, repoId: repo.key, ownerId: repo.ownerId, name: repo.slug, visibility: repo.visibility }
+    [...refs].map(async ([repo, ref]): Promise<PendingInviteRow[]> => {
       try {
-        const fresh = freshConsents(repo, await consentsCached(sdk, ref, network, now), marks, now)
-        if (fresh.length === 0) return []
-        const members = new Set((await readMembershipsCached(sdk, ref, network)).map((m) => m.identity))
-        return fresh.filter((c) => !members.has(c.identity)).map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
+        const waiting = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
+        return waiting.map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
       } catch {
         return []
       }
@@ -120,6 +175,45 @@ export async function readPendingInvites(
     .flat()
     .sort((a, b) => b.at - a.at)
     .slice(0, HOME_INVITES)
+}
+
+/** Someone waiting to be added to a repo of mine. */
+export interface JoinRequest {
+  readonly repo: RepoLite
+  readonly identity: string
+  /** When they agreed (the consent's `$createdAt`). */
+  readonly at: number
+}
+
+/**
+ * {@link readPendingInvites} for the notifications: of `repos` (mine, the first
+ * {@link HOME_INVITE_REPOS}), read now; `read` says which were, so what is gone from them is known.
+ */
+export async function readJoinRequests(
+  sdk: EvoSDK,
+  network: Network,
+  me: string,
+  repos: readonly RepoLite[],
+  marks: InviteMarks,
+  now = Date.now(),
+): Promise<{ readonly rows: readonly JoinRequest[]; readonly read: ReadonlySet<string> }> {
+  const forge = NETWORKS[network].v2
+  const read = new Set<string>()
+  if (forge === null || repos.length === 0) return { rows: [], read }
+  const refs = new Map(repos.slice(0, HOME_INVITE_REPOS).map((repo) => [repo, { forge, repoId: repo.id, ownerId: repo.ownerId, name: repo.name, visibility: repo.private ? 'private' : 'public' } satisfies RepoRef] as const))
+  const consents = consentsOf(sdk, forge, [...refs.values()], network, now, 0)
+  const per = await Promise.all(
+    [...refs].map(async ([repo, ref]): Promise<JoinRequest[]> => {
+      try {
+        const waiting = await waitingIn(sdk, network, me, ref, await consents.get(ref.repoId)!, marks, now)
+        read.add(repo.id)
+        return waiting.map((c) => ({ repo, identity: c.identity, at: c.createdAt }))
+      } catch {
+        return []
+      }
+    }),
+  )
+  return { rows: per.flat().sort((a, b) => b.at - a.at), read }
 }
 
 function storeKey(network: Network, me: string): string {
@@ -139,10 +233,22 @@ export async function loadInviteMarks(network: Network, me: string): Promise<Inv
  * Mark `identity`'s acceptance for `repoId` handled by `me` (dismissed, or removed as a member):
  * the home lists it no more. Never throws: losing the mark only shows the row again.
  */
-export async function markInviteHandled(network: Network, me: string, repoId: string, identity: string, at = Date.now()): Promise<void> {
+export function markInviteHandled(network: Network, me: string, repoId: string, identity: string, at = Date.now()): Promise<void> {
+  return raiseMarks(network, me, [[markKey(repoId, identity), at]])
+}
+
+/** {@link markInviteHandled} for each of `consents` as it stands: one they make later still shows. */
+export function markConsentsHandled(network: Network, me: string, repoId: string, consents: readonly ConsentRow[]): Promise<void> {
+  return raiseMarks(network, me, consents.map((c) => [markKey(repoId, c.identity), c.createdAt]))
+}
+
+async function raiseMarks(network: Network, me: string, marks: readonly (readonly [string, number])[]): Promise<void> {
+  if (marks.length === 0) return
   try {
     await idbUpdate<InviteMarks>('inbox', storeKey(network, me), (current) => {
-      const next = Object.entries({ ...(current ?? {}), [markKey(repoId, identity)]: at })
+      const all: Record<string, number> = { ...(current ?? {}) }
+      for (const [key, at] of marks) all[key] = Math.max(all[key] ?? 0, at)
+      const next = Object.entries(all)
         .sort((a, b) => b[1] - a[1])
         .slice(0, MAX_INVITE_MARKS)
       return [[storeKey(network, me), Object.fromEntries(next)]]

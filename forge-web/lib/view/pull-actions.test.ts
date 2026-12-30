@@ -23,6 +23,7 @@ import {
   mergeBoxSlot,
   mergeButton,
   mergeGate,
+  mergeStops,
   mergePacksNothing,
   mergeRefProblem,
   mergedTitle,
@@ -232,6 +233,23 @@ describe('pullActions — protected base and branch policy (D-503)', () => {
     // Unread checks are unmet (fail closed); passing ones are met.
     expect(pullActions({ pull: pull(), viewer: WRITER, holdings: WRITE, policy: met, checks: 'unknown' }).canMerge).toBe(false)
     expect(pullActions({ pull: pull(), viewer: WRITER, holdings: WRITE, policy: met, checks: { met: true, untrusted: 0, required: [] } }).canMerge).toBe(true)
+  })
+})
+
+describe('mergeStops', () => {
+  const open = { kind: 'merge-commit', landed: false, unlockFirst: false, retrying: false, gateOpen: true, methodAllowed: true } as const
+  it('holds for conflicts, an unmet rule and a method that cannot run, so Merge is not the highlighted action', () => {
+    expect(mergeStops(open)).toBe(false)
+    expect(mergeStops({ ...open, kind: 'conflicts' })).toBe(true)
+    expect(mergeStops({ ...open, kind: 'mobile' })).toBe(true)
+    expect(mergeStops({ ...open, gateOpen: false })).toBe(true)
+    expect(mergeStops({ ...open, methodAllowed: false })).toBe(true)
+  })
+  it('does not while the check runs, once merged, on a retry, or when the button unlocks', () => {
+    expect(mergeStops({ ...open, kind: 'checking' })).toBe(false)
+    expect(mergeStops({ ...open, kind: 'conflicts', landed: true })).toBe(false)
+    expect(mergeStops({ ...open, gateOpen: false, retrying: true })).toBe(false)
+    expect(mergeStops({ ...open, gateOpen: false, unlockFirst: true })).toBe(false)
   })
 })
 

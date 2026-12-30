@@ -1,0 +1,89 @@
+/**
+ * The notifications about joining a repo, read beside the inbox's feeds on every poll:
+ *
+ * - **Mine to add** ({@link pollJoinRequests}): someone agreed to join a repo I own and waits to be
+ *   added. One item per person and acceptance, read by itself once they are a member, dismissed or
+ *   added and removed.
+ * - **I was added** ({@link accessAnswered}): an invitation accepted in this browser and not answered
+ *   yet is checked every poll, so "gave you access" arrives then, not at the subscriptions' next
+ *   refresh (`SUBS_TTL_MS`).
+ *
+ * Both keep their state in the `inbox` store, under the identity's prefix, so "Sign out" clears it.
+ */
+
+import type { EvoSDK } from '@dashevo/evo-sdk'
+
+import type { Network } from '../constants'
+import type { ForgeIds } from '../deployments'
+import { idbGet, idbUpdate } from '../idb'
+import { readMemberRepoIds } from '../repo/members'
+import { HOME_INVITE_REPOS, loadInviteMarks, readJoinRequests, type JoinRequest } from './home-invites'
+import { BACKFILL_MS, MAX_ITEMS, inboxClears, loadItems, type InboxItem, type Subscriptions } from './inbox'
+
+const itemKey = (network: Network, me: string, id: string): string => `${network}:${me}:item:${id}`
+
+/**
+ * A "ready to join" item. Stored as a kind earlier builds draw (a row about the repo, leading to
+ * its home): they share the store.
+ */
+export function joinItem({ repo, identity, at }: JoinRequest): InboxItem {
+  return { id: `join:${repo.id}:${identity}:${at}`, kind: 'repoPublic', joins: true, repo, what: 'is ready to join', actor: identity, at, read: false }
+}
+
+/** Read who waits to be added to my repos: a new one becomes an item, and the item of one who no longer waits is read. */
+export async function pollJoinRequests(sdk: EvoSDK, network: Network, me: string, subs: Subscriptions, { now = Date.now(), stop = () => false }: { now?: number; stop?: () => boolean } = {}): Promise<void> {
+  const repos = subs.repos.filter((r) => r.reason === 'owner').slice(0, HOME_INVITE_REPOS).map((r) => r.repo)
+  if (repos.length === 0) return
+  const clears = inboxClears(network, me)
+  const stopped = (): boolean => stop() || inboxClears(network, me) !== clears
+  const { rows, read } = await readJoinRequests(sdk, network, me, repos, await loadInviteMarks(network, me), now)
+  const items = await loadItems(network, me)
+  const waiting = new Map(rows.map((r) => [joinItem(r).id, joinItem(r)]))
+  // A full inbox drops its oldest read items: one older than all it keeps was here before.
+  const floor = items.length >= MAX_ITEMS ? Math.min(...items.map((i) => i.at)) : -Infinity
+  for (const item of waiting.values()) {
+    if (stopped()) return
+    if (item.at < now - BACKFILL_MS || item.at < floor) continue
+    const key = itemKey(network, me, item.id)
+    await idbUpdate<InboxItem>('inbox', key, (stored) => (stored === undefined ? [[key, item]] : []))
+  }
+  for (const item of items) {
+    if (item.joins !== true || item.read || waiting.has(item.id) || !read.has(item.repo.id)) continue
+    if (stopped()) return
+    const key = itemKey(network, me, item.id)
+    await idbUpdate<InboxItem>('inbox', key, (stored) => (stored === undefined ? [] : [[key, { ...stored, read: true }]]))
+  }
+}
+
+/** The repos I agreed to join in this browser and was not seen added to yet: repo id → when. */
+type Awaiting = Readonly<Record<string, number>>
+
+const awaitingKey = (network: Network, me: string): string => `${network}:${me}:awaitingAccess`
+
+/** I accepted `repoId`'s invitation here: look for the answer on every poll. Never throws. */
+export async function awaitAccess(network: Network, me: string, repoId: string, at = Date.now()): Promise<void> {
+  const key = awaitingKey(network, me)
+  await idbUpdate<Awaiting>('inbox', key, (current) => [[key, { ...current, [repoId]: at }]]).catch(() => undefined)
+}
+
+/**
+ * Whether a repo I accepted here ({@link awaitAccess}) has added me since `subs` were computed, so
+ * they need computing again. One that `subs` holds, or older than {@link BACKFILL_MS}, is let go.
+ */
+export async function accessAnswered(sdk: EvoSDK, network: Network, forge: ForgeIds, me: string, subs: Subscriptions | undefined, now = Date.now()): Promise<boolean> {
+  const key = awaitingKey(network, me)
+  const awaiting = await idbGet<Awaiting>('inbox', key)
+  if (awaiting === undefined) return false
+  const known = new Set([...(subs?.repos ?? []).filter((r) => r.reason !== 'watched' && r.reason !== 'starred').map((r) => r.repo.id), ...(subs?.grants ?? []).map((g) => g.repo.id)])
+  const over = Object.entries(awaiting).filter(([id, at]) => known.has(id) || at < now - BACKFILL_MS)
+  if (over.length > 0) {
+    await idbUpdate<Awaiting>('inbox', key, (current) => {
+      const left = Object.entries(current ?? {}).filter(([id, at]) => !over.some(([o, t]) => o === id && t === at))
+      return [[key, left.length === 0 ? undefined : Object.fromEntries(left)]]
+    })
+  }
+  const waiting = Object.keys(awaiting).filter((id) => !over.some(([o]) => o === id))
+  if (waiting.length === 0) return false
+  const mine = new Set((await readMemberRepoIds(sdk, forge, me)).map((r) => r.repoId))
+  return waiting.some((id) => mine.has(id))
+}

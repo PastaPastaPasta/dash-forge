@@ -9,7 +9,9 @@
  *   with the spec's message); then the membership document and a wrap of the current epoch, the
  *   cost of both shown before signing;
  * - Remove member: the spec's warning, then delete → rotate (wraps for every remaining member,
- *   self first, then the new anchor), its cost (remaining members + 1) shown before confirming.
+ *   self first, then the new anchor), its cost (remaining members + 1) shown before confirming;
+ * - Change role: the member's document replaced, as on a public repo. Between Read, Triage and
+ *   Write the key stays (they stay a member); from Maintain it rotates, and to Bot away from them.
  *
  * Only the owner creates or deletes membership documents (consensus enforces it); a rotation
  * needs the current key in this browser.
@@ -21,11 +23,11 @@ import { useEffect, useMemo, useState } from 'react'
 import { KeyRound } from 'lucide-react'
 import type { RepoHome } from '@/lib/view'
 import { plural, timeAgo } from '@/lib/view'
-import { ConsentMissingError, repoContractIds } from '@/lib/repo'
+import { ConsentMissingError, changeMemberRole, repoContractIds } from '@/lib/repo'
 import { ConsentCheck, CopyInviteButton, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { markInviteHandled } from '@/lib/view/home-invites'
 import { useDpnsName } from '@/hooks/use-dpns-name'
-import { ROLE_LABEL, addBotText, holdsMembersKey, membershipTitle } from '@/lib/rules/roles'
+import { ROLE_LABEL, addBotText, grantableRoles, holdsMembersKey, membershipTitle } from '@/lib/rules/roles'
 import { namedAction } from '@/lib/spend-toast'
 import { noEncryptionKeyMessage } from '@/lib/auth/encryption-key'
 import type { Role } from '@/lib/rules/v2'
@@ -35,6 +37,7 @@ import {
   addMemberCost,
   addPrivateMember,
   hasUsableEncryptionKey,
+  keyedRoleChangeCost,
   planRotation,
   precheckAdd,
   removalEffect,
@@ -64,19 +67,28 @@ import { previewDelete } from '@/lib/sdk'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button } from '@/components/ui/button'
+import { RowMenu } from '@/components/ui/row-menu'
 import { Field, Input } from '@/components/ui/input'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { MemberEnvOutcomeView, MemberEnvPlanView, useMemberEnvFlow } from '@/components/repo/member-env-plan'
 import type { MemberChange } from '@/lib/env/member-change'
 import { shortId } from '@/lib/utils'
 
-/** The spec's removal warning, verbatim, with the member's name. */
-/** What the remove dialog says, for what the removal will do. */
 /** The contracts adding `role` writes to: the member row (forge-core) and, for a key holder, its key share (a repoKey). */
 function addContracts(repo: RepoHome['repo'], role: Role): ForgeContractKind[] {
   return holdsMembersKey(role) ? ['core', writeContractKind(repo.forge, DOC.repoKey)] : ['core']
 }
 
+/** What the role change dialog says, for what the change does to the key. */
+export function roleChangeText(name: string, from: Role, to: Role): string {
+  const swap = `Changes ${name}'s access from ${ROLE_LABEL[from]} to ${ROLE_LABEL[to]}. They don't need to accept again.`
+  if (to === 'bot') return `${swap} A bot doesn't hold the repo key, so the key rotates and ${name} can't read what is written next, except their own posts.`
+  if (from === 'maintainer') return `${swap} The repo key rotates, because keys they handed out as a maintainer stop counting, and ${name} gets the new key too.`
+  if (from === 'bot') return `${swap} They get the repo key, so they can read this repo. Their members-only posts as a bot can't be read any more.`
+  return swap
+}
+
+/** What the remove dialog says, for what the removal will do. */
 function removalText(effect: RemovalEffect, name: string, role: Role, kept: Role | null): string {
   if (role === 'bot') return `Removes ${name}, a bot. The repo key doesn't change, and nobody can read ${name}'s members-only posts any more.`
   if (effect === 'none') return `Removes ${name}'s ${role} role. They stay a maintainer, so the repo key does not change.`
@@ -86,6 +98,7 @@ function removalText(effect: RemovalEffect, name: string, role: Role, kept: Role
   return removeWarning(name)
 }
 
+/** The spec's removal warning, verbatim, with the member's name. */
 function removeWarning(name: string): string {
   return `Removing ${name} rotates the repo key. New pushes, issues and comments will be unreadable to ${name}. Everything ${name} could already read stays readable to ${name} — encryption can't take back what was shared.`
 }
@@ -111,7 +124,18 @@ function stepText(s: RotationStep): string {
   }
 }
 
-export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome; session: PrivateSession; invitee?: string }): JSX.Element {
+export function PrivateMembers({
+  home,
+  session,
+  invitee = '',
+  onMaintainer,
+}: {
+  home: RepoHome
+  session: PrivateSession
+  invitee?: string
+  /** `member` became (`now`) or stopped being a maintainer: the owner's shared storage follows. */
+  onMaintainer?: (member: string, now: boolean) => void
+}): JSX.Element {
   const { sdk, ready, network } = useSdk(repoContractIds(home.repo))
   const { identity } = useAuth()
   const guard = useWriteGuard()
@@ -128,7 +152,16 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
   // The identity an add was refused for because they had not accepted the invitation (RC1 R-06).
   const [awaiting, setAwaiting] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
-  const [removing, setRemoving] = useState<{ member: string; role: Role } | null>(null)
+  const [asked, setRemoving] = useState<{ member: string; role: Role } | null>(null)
+  // The role they hold now: a change made just before may have landed since the row was drawn.
+  const removing = useMemo(() => {
+    if (asked === null) return null
+    const row = session.members.find((m) => m.identity === asked.member && memberDocOf(m.role) === memberDocOf(asked.role))
+    return row === undefined || row.role === asked.role ? asked : { member: asked.member, role: row.role }
+  }, [asked, session.members])
+  // The member row whose role picker is open (`role:identity`), and the change its confirm asks about.
+  const [picking, setPicking] = useState<string | null>(null)
+  const [changing, setChanging] = useState<{ member: string; role: Role; to: Role } | null>(null)
   const [steps, setSteps] = useState<string[]>([])
 
   // The typed text is an identity id, or a DPNS name looked up once typing pauses (an unknown one is refused).
@@ -136,7 +169,13 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
   const trimmed = person.id ?? ''
   // Environments (DESIGN §4.5, D34): an add or a removal saves the ones whose people it changes
   // again, planned and priced before signing, made around the change.
-  const envChange: MemberChange | null = adding ? { kind: 'grant', member: trimmed, role } : removing !== null ? { kind: 'revoke', member: removing.member, role: removing.role } : null
+  const envChange: MemberChange | null = adding
+    ? { kind: 'grant', member: trimmed, role }
+    : removing !== null
+      ? { kind: 'revoke', member: removing.member, role: removing.role }
+      : changing !== null
+        ? { kind: 'change', ...changing }
+        : null
   const envFlow = useMemberEnvFlow(home, envChange, removing !== null && holdsMembersKey(removing.role))
   const planned = (): PrivateWriteContext | null => (write.context === null ? null : { ...write.context, environmentsPlanned: envFlow.envsPlanned })
   const idError = person.error
@@ -151,6 +190,8 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
   // The confirms name the member as the page does: their DPNS name once read, else the short id.
   const addingName = useDpnsName(adding ? trimmed : '')
   const removingName = useDpnsName(removing?.member ?? '')
+  const changingName = useDpnsName(changing?.member ?? '')
+  const changeCost = (member: string, from: Role, to: Role): ReturnType<typeof keyedRoleChangeCost> => keyedRoleChangeCost(session, identity, member, from, to, repo.forge, write.context?.ops.keyIds ?? null)
   // "Add as …" on an accepted invitation (QW-075): as on a public repo, it opens the confirm, once
   // the form has checked the identity's encryption key (the add hands them the repo key). If they
   // have none, the form says so and nothing opens. Their acceptance is not read again: the
@@ -182,40 +223,79 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
     }
   }, [removing, identity, session, repo.forge.core, write.context])
 
+  // A change that rotates the key says why it can't before anything is written, as a removal does.
+  const changeError = useMemo((): string | null => {
+    if (changing === null || identity === null || write.context === null) return null
+    const leaves = changing.to === 'bot'
+    if (changing.role !== 'maintainer' && !(leaves && holdsMembersKey(changing.role))) return null
+    try {
+      planRotation(session, identity, leaves ? [changing.member] : [], repo.forge, write.context.ops.keyIds, chainFrom(session, changing.member, changing.role))
+      return null
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e)
+    }
+  }, [changing, identity, session, repo.forge, write.context])
+
   const locked = write.context === null
   const cannotRead = session.resolution.writeEpoch === null
 
   return (
     <div className="space-y-3" data-testid="private-members">
       <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
-        {session.members.map((m) => (
-          <div key={`${m.role}:${m.identity}`} className="flex items-center gap-3 border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850">
-            {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} link={false} /> : <Author identityId={m.identity} link={false} />}
-            <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
-            {m.identity !== repo.ownerId && isOwner ? (
-              <Button
-                size="sm"
-                variant="danger"
-                className="ml-auto"
-                disabled={guard.disabledReason !== null || locked || !canChainFrom(session, m.identity, m.role)}
-                onClick={() => {
-                  setSteps([])
-                  setRemoving({ member: m.identity, role: m.role })
-                }}
-              >
-                Remove
-              </Button>
-            ) : null}
-          </div>
-        ))}
+        {session.members.map((m) => {
+          const rowKey = `${m.role}:${m.identity}`
+          return (
+            <div key={rowKey} className="border-b border-anvil-100 px-4 py-2.5 last:border-b-0 dark:border-anvil-850" data-testid="member-row">
+              <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                  {m.identity === repo.ownerId ? <OwnerAuthor ownerId={m.identity} link={false} /> : <Author identityId={m.identity} link={false} />}
+                  <RoleBadge role={m.role} owner={m.identity === repo.ownerId} />
+                </div>
+                {m.identity !== repo.ownerId && isOwner ? (
+                  <RowMenu
+                    label={`Actions for ${shortId(m.identity)}`}
+                    disabled={guard.disabledReason !== null || locked || !canChainFrom(session, m.identity, m.role)}
+                    expanded={picking === rowKey}
+                    items={[
+                      { label: picking === rowKey ? 'Keep role' : 'Change role', onSelect: () => setPicking((p) => (p === rowKey ? null : rowKey)) },
+                      {
+                        label: 'Remove from repo',
+                        destructive: true,
+                        onSelect: () => {
+                          setSteps([])
+                          setRemoving({ member: m.identity, role: m.role })
+                        },
+                      },
+                    ]}
+                  />
+                ) : null}
+              </div>
+              {picking === rowKey ? (
+                <div className="mt-2">
+                  <RolePicker
+                    action
+                    value={m.role}
+                    visibility="private"
+                    bots={bots}
+                    exclude={grantableRoles('private', { bots }).filter(
+                      (r) => r === m.role || session.members.some((o) => o.identity === m.identity && o.role !== m.role && memberDocOf(o.role) === memberDocOf(r)),
+                    )}
+                    disabled={guard.disabledReason !== null || locked}
+                    onChange={(to) => {
+                      if (guard.check(changeCost(m.identity, m.role, to), addContracts(repo, to))) setChanging({ member: m.identity, role: m.role, to })
+                    }}
+                  />
+                  <p className="mt-1 text-[12px] text-anvil-500 dark:text-anvil-400">They don&apos;t need to accept again.</p>
+                </div>
+              ) : null}
+            </div>
+          )
+        })}
       </div>
 
       {isOwner ? (
         <div className="rounded-lg border border-anvil-200 p-4 dark:border-anvil-800">
           <h4 className="mb-2 text-dense font-medium">Add a member</h4>
-          <p className="mb-2 text-[12px] text-anvil-500 dark:text-anvil-400">
-            To change a member&apos;s role here, remove them and add them again with the new role: a removal rotates the key.
-          </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
             <div className="flex-1">
               <Field label="Identity ID or name" htmlFor="member-id">
@@ -252,7 +332,7 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
           ) : null}
           <Invitations
             repo={repo}
-            members={session.members.map((m) => m.identity)}
+            members={session.members}
             awaiting={awaiting}
             disabled={locked}
             role={role}
@@ -292,6 +372,7 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
               // what would refuse the add after a promotion's first saves, checked before any is made
               if (role === 'maintainer') await precheckAdd(context, trimmed, role)
             })
+            if (role === 'maintainer') onMaintainer?.(trimmed, true)
             setMemberId('')
             setAwaiting(null)
           } catch (e) {
@@ -345,6 +426,7 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
               await removePrivateMember(context, leaving.member, leaving.role, intent, (s) => setSteps((prev) => [...prev, stepText(s)]))
             })
             if (identity !== null) void markInviteHandled(network, identity, repo.repoId, leaving.member)
+            if (leaving.role === 'maintainer') onMaintainer?.(leaving.member, false)
           } finally {
             write.done()
           }
@@ -357,6 +439,41 @@ export function PrivateMembers({ home, session, invitee = '' }: { home: RepoHome
             encryption key and won&apos;t get the new key.
           </p>
         ) : null}
+        <MemberEnvPlanView flow={envFlow} />
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={changing !== null}
+        onClose={() => setChanging(null)}
+        title={changing === null ? 'Change role' : `Change to ${ROLE_LABEL[changing.to]} access`}
+        toast={changing === null ? undefined : namedAction(membershipTitle('change', changing.to))}
+        description={changing === null ? '' : roleChangeText(changingName ?? shortId(changing.member), changing.role, changing.to)}
+        cost={changing === null ? null : changeError !== null ? 'pending' : envFlow.cost(changeCost(changing.member, changing.role, changing.to))}
+        confirmLabel={envFlow.confirmLabel('Sign & change', 'change')}
+        blocked={changeError !== null
+          ? <p className="text-dense text-danger-700 dark:text-danger-400" role="alert">{changeError}</p>
+          : envFlow.blocked}
+        onConfirm={async (intent) => {
+          const context = planned()
+          if (context === null || changing === null) throw new Error('unlock with your encryption key first')
+          if (changeError !== null) throw new Error(changeError)
+          const { member, role: from, to } = changing
+          try {
+            await envFlow.run(
+              async () => {
+                await changeMemberRole(context.sdk, context.auth, repo, member, from, to, intent, context.ops, context.environmentsPlanned)
+              },
+              async () => {
+                if (to === 'maintainer') await precheckAdd(context, member, to)
+              },
+            )
+            setPicking(null)
+            if (from === 'maintainer' || to === 'maintainer') onMaintainer?.(member, to === 'maintainer')
+          } finally {
+            write.done()
+          }
+        }}
+      >
+        {changing?.role === 'maintainer' ? <VanishingNote session={session} leaving={changing.member} /> : null}
         <MemberEnvPlanView flow={envFlow} />
       </ConfirmDialog>
       <MemberEnvOutcomeView home={home} flow={envFlow} />

@@ -234,6 +234,24 @@ export interface MergeGate {
 }
 
 /**
+ * Whether what the merge box shows stops the merge: conflicts, a base only maintainers change, no
+ * merge here at all, an unmet rule, or a method that can't run as picked. False while the check
+ * runs, and for a locked member, whose button unlocks.
+ */
+export function mergeStops(i: {
+  readonly kind: MergeButton['kind']
+  readonly landed: boolean
+  readonly unlockFirst: boolean
+  readonly retrying: boolean
+  readonly gateOpen: boolean
+  readonly methodAllowed: boolean
+}): boolean {
+  if (i.landed || i.kind === 'hidden' || i.kind === 'checking') return false
+  if (i.kind !== 'fast-forward' && i.kind !== 'merge-commit') return true
+  return !i.unlockFirst && ((!i.gateOpen && !i.retrying) || !i.methodAllowed)
+}
+
+/**
  * The merge button against the branch rules and the tab's unlock state (QW-001, QW-014):
  * disabled while a rule is unmet, unless a maintainer ticked "bypass rules"; disabled while this
  * tab must unlock its storage settings first (a click would do nothing). Never an enabled button

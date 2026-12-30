@@ -19,6 +19,7 @@ import { EmptyState, ErrorState, Spinner } from '@/components/ui/states'
 import { NotDeployedState, isForgeDeployed } from '@/components/ui/network-badge'
 import { useAuth } from '@/contexts/auth-context'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
+import { usePrivateTitles } from '@/hooks/use-private-titles'
 import { NOTIFY_URL } from '@/lib/notify/config'
 import { inboxHref } from '@/components/inbox-href'
 import { ThreadIcon } from '@/components/thread-icon'
@@ -66,10 +67,11 @@ export default function NotificationsPage(): JSX.Element {
   // GitHub's reason filters (QW2-056): Assigned, Participating, Mentioned, Review requested.
   const [reason, setReason] = useState<InboxFilter | null>(null)
   // One row per thread (an issue, a PR, a repo's pushes), as GitHub lists them (QW-066).
+  const grouped = usePrivateTitles(useMemo(() => groupThreads(items), [items]))
   const threads = useMemo(() => {
     const index = subsByThread(subs)
-    return groupThreads(items).map((t) => ({ thread: t, reasons: threadReasons(t, index) }))
-  }, [items, subs])
+    return grouped.map((t) => ({ thread: t, reasons: threadReasons(t, index) }))
+  }, [grouped, subs])
   const counts = subs ? watchCounts(subs) : null
   const byReason = useMemo(
     () => (reason === null ? threads : threads.filter((t) => matchesFilter(t.reasons, reason))),
@@ -351,7 +353,7 @@ function ThreadRow({
         </p>
       </div>
       {unread ? (
-        <Button variant="ghost" size="sm" onClick={onRead} aria-label={`Mark read: ${thread.target ? `#${thread.target.number} ${thread.target.title}` : latest.access === true ? `your access to ${thread.repo.name}` : latest.kind === 'repoPublic' ? `${thread.repo.name} made public` : `pushes to ${thread.repo.name}`}`}>
+        <Button variant="ghost" size="sm" onClick={onRead} aria-label={`Mark read: ${thread.target ? `#${thread.target.number} ${thread.target.title}` : latest.access === true ? `your access to ${thread.repo.name}` : latest.joins === true ? `someone ready to join ${thread.repo.name}` : latest.kind === 'repoPublic' ? `${thread.repo.name} made public` : `pushes to ${thread.repo.name}`}`}>
           <CheckCheck className="h-3.5 w-3.5" aria-hidden /> <span className="hidden sm:inline">Read</span>
         </Button>
       ) : null}

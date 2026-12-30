@@ -15,7 +15,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Bell, CheckCheck, Lock, Plus, UserPlus, X } from 'lucide-react'
 import { AppShell } from '@/components/app-shell'
 import { Author } from '@/components/author'
-import { inboxHref } from '@/components/inbox-href'
+import { inboxHref, inviteeHref } from '@/components/inbox-href'
 import { ThreadIcon } from '@/components/thread-icon'
 import { LandingContent } from '@/components/landing-page'
 import { Button, buttonClass } from '@/components/ui/button'
@@ -28,11 +28,12 @@ import { useAsync, type AsyncState } from '@/hooks/use-async'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { useInboxActions, useInboxStore } from '@/hooks/use-inbox'
 import { usePendingInvites } from '@/hooks/use-pending-invites'
+import { usePrivateTitles } from '@/hooks/use-private-titles'
 import { repoHref } from '@/hooks/use-query-param'
 import { useSdk } from '@/hooks/use-sdk'
 import { useThreadStatesRead } from '@/hooks/use-thread-states'
 import { listReposByOwner, plural, timeAgo, type DiscoveredRepo } from '@/lib/view'
-import { INVITEE_PARAM, type PendingInviteRow } from '@/lib/view/home-invites'
+import type { PendingInviteRow } from '@/lib/view/home-invites'
 import { HOME_REPOS, HOME_STATE_HOLD_MS, RETURNING_ATTR, homeAction, homeRepos, homeStateThreads, homeStatesPending, homeThreads } from '@/lib/view/home'
 import { groupThreads, headlineItem, type InboxThread, type ItemReason } from '@/lib/view/inbox'
 import type { RowState } from '@/lib/view/thread-state'
@@ -97,7 +98,8 @@ function Activity({ me, owned, locked }: { me: string; owned: readonly Discovere
   const { items, subs, loaded, polling, lastPoll, error } = useInboxStore()
   const invites = usePendingInvites(me, owned, !locked)
   const { markRead, pollNow } = useInboxActions()
-  const threads = useMemo(() => groupThreads(items), [items])
+  // Who is ready to join has its own list below, with what to do about it.
+  const threads = usePrivateTitles(useMemo(() => groupThreads(items.filter((i) => i.joins !== true)), [items]))
   const known = useThreadStatesRead(homeStateThreads(threads), subs)
   const { states } = known
   const { unread, unreadTotal, needsTotal, recent } = homeThreads(threads, known)
@@ -233,7 +235,7 @@ function InviteList({ rows, onDismiss }: { rows: readonly PendingInviteRow[]; on
           </p>
           <div className="flex shrink-0 items-center gap-1">
             <Link
-              href={`${repoHref('/repo/settings', { owner: row.repo.ownerId, name: row.repo.slug, repoId: row.repo.key }, { [INVITEE_PARAM]: row.identity })}#collaborators`}
+              href={inviteeHref({ owner: row.repo.ownerId, name: row.repo.slug, repoId: row.repo.key }, row.identity)}
               className={buttonClass({ variant: 'outline', size: 'sm' })}
               aria-describedby={`invite-${row.repo.key}-${row.identity}`}
               data-testid="home-invite-add"

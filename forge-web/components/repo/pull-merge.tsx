@@ -100,6 +100,8 @@ export interface MergeExtras {
   /** Close the open issues the description links ("Fixes #12") after merging. */
   readonly closeIssues?: CloseIssuesOption | null
   readonly onRunning?: (running: boolean) => void
+  /** Told whether the merge box stops the merge (`MergePanel`). */
+  readonly onBlocked?: (blocked: boolean) => void
   /** Merging is the page's primary action. */
   readonly leads?: boolean
   /** False while the page keeps the box mounted but hidden (no merge check runs then). */
@@ -170,6 +172,7 @@ function MergeReaders({
       {...(extras.deleteBranch !== undefined ? { deleteBranch: extras.deleteBranch } : {})}
       {...(extras.closeIssues !== undefined ? { closeIssues: extras.closeIssues } : {})}
       {...(extras.onRunning !== undefined ? { onRunning: extras.onRunning } : {})}
+      {...(extras.onBlocked !== undefined ? { onBlocked: extras.onBlocked } : {})}
       {...(extras.leads !== undefined ? { leads: extras.leads } : {})}
       {...(extras.active !== undefined ? { active: extras.active } : {})}
       {...(extras.unmetRules !== undefined ? { unmetRules: extras.unmetRules } : {})}
