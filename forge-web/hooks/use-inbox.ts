@@ -87,6 +87,9 @@ function nudge(full = false): void {
   set({ nudge: { n: useInboxStore.getState().nudge.n + 1, refreshSubs: true, full } })
 }
 
+/** The thread on screen ({@link useThreadNewsAt}): every poll reads what can happen in it. */
+let openThread: string | null = null
+
 /** Threads with something unread, for the header badge (the list shows one row per thread). */
 export function useUnreadCount(): number {
   return useInboxStore((s) => new Set(s.items.filter((i) => !i.read).map(threadKey)).size)
@@ -194,7 +197,7 @@ export function useInboxPoller(): void {
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
-        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, full, stop: () => cancelled, name: name ?? null })
+        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, full, stop: () => cancelled, name: name ?? null, open: openThread })
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
         writeLastPoll(network, identity, at, clearsAtStart)
@@ -295,11 +298,17 @@ export function useInboxActions(): {
 
 /**
  * When someone else last did something in this thread, as the inbox knows it (chain time), or null:
- * later than what the thread's page shows, the page is behind. Posts made public are not news of
+ * later than what the thread's page shows, the page is behind. Every poll reads that thread meanwhile. Posts made public are not news of
  * the thread: the bundle that says so is not one of its documents.
  */
 export function useThreadNewsAt(repoId: string, kind: 'issue' | 'pull', number: number): number | null {
   const key = threadKeyOf(repoId, kind, number)
+  useEffect(() => {
+    openThread = key
+    return () => {
+      if (openThread === key) openThread = null
+    }
+  }, [key])
   return useInboxStore((s) => s.items.reduce<number | null>((at, i) => (i.kind !== 'madePublic' && threadKey(i) === key && i.at > (at ?? 0) ? i.at : at), null))
 }
 

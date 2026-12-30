@@ -46,6 +46,7 @@ import {
   pollOnce,
   rotationBudget,
   splitPriority,
+  threadKeyOf,
   type InboxItem,
   type RepoSub,
   type Subscriptions,
@@ -92,6 +93,15 @@ describe('splitPriority', () => {
     expect(ids.sort()).toEqual([busy.id, repo(0x61).id, repo(0x62).id, repo(0x63).id].sort())
     expect(first).toHaveLength(2 * PRIORITY_REPOS)
     expect(splitPriority(planFeeds(s, DEFAULT_PREFS, ME), s, []).of).toBe(6)
+  })
+
+  it('reads what can happen in the pull request on screen every poll, and no other thread', () => {
+    const pull = (n: number): ThreadSub => ({ ...thread(n), kind: 'pull' })
+    const s = subs([], [pull(1), pull(2)])
+    const feeds = planFeeds(s, DEFAULT_PREFS, ME)
+    const { first } = splitPriority(feeds, s, [], threadKeyOf(ELSEWHERE.id, 'pull', 2))
+    expect(first.map(feedKey).sort()).toEqual([`comments:${pull(2).id}`, `reviews:${pull(2).id}`, `state:event:${ELSEWHERE.id}`, `state:transition:${ELSEWHERE.id}`].sort())
+    expect(splitPriority(feeds, s, []).first).toEqual([])
   })
 })
 

@@ -28,7 +28,7 @@
  *   - each public repo I belong to (not as its owner), checked once: whether it was made public,
  *     and when (`./inbox-repo-public`, mixed-visibility §4.10), "made this repo public".
  * A poll reads the priority feeds ({@link splitPriority}: new issues and PRs in my busiest repos,
- * the reviews on my PRs) every time, and the rest round-robin ({@link planRound}), so a big watch
+ * the reviews on my PRs, the pull request on screen) every time, and the rest round-robin ({@link planRound}), so a big watch
  * list is spread over several minutes instead of bursting DAPI; Check now reads them all. My own
  * documents never become items.
  *
@@ -154,7 +154,7 @@ export const ROUND_BUDGET = 12
 /**
  * Repos whose new issues and PRs are read every poll ({@link splitPriority}): with the S2 feed, 9
  * priority feeds at most, so a poll reads 16 at most (12 before), each one indexed query whose page
- * is empty when nothing happened.
+ * is empty when nothing happened. A pull request on screen adds its own (four, or five).
  */
 export const PRIORITY_REPOS = 4
 /** Rotating feeds read per poll at least, however many priority ones there are. */
@@ -396,10 +396,11 @@ const PRIORITY_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['owner', 
 /**
  * `feeds` split into those read every poll (`first`) and those read in turn (`rest`): the new
  * issues and PRs of the {@link PRIORITY_REPOS} repos I own or belong to whose newest issue or PR in
- * `items` is newest (owned ones first on a tie), and the reviews on my PRs (S2). Both keep `feeds`' order;
+ * `items` is newest (owned ones first on a tie), the reviews on my PRs (S2), and what can happen in
+ * the thread on screen (`open`, a {@link threadKeyOf} key). Both keep `feeds`' order;
  * `of`: how many repos with new-item feeds could have been picked.
  */
-export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items: readonly InboxItem[]): { first: Feed[]; rest: Feed[]; of: number } {
+export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items: readonly InboxItem[], open: string | null = null): { first: Feed[]; rest: Feed[]; of: number } {
   const latest = new Map<string, number>()
   for (const i of items) if (i.kind === 'issue' || i.kind === 'pull') latest.set(i.repo.id, Math.max(latest.get(i.repo.id) ?? 0, i.at))
   const planned = new Set(feeds.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : [])))
@@ -413,7 +414,9 @@ export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items
   )
   const first: Feed[] = []
   const rest: Feed[] = []
-  for (const f of feeds) (f.kind === 'myReviews' || (f.kind === 'new' && repos.has(f.repo.id)) ? first : rest).push(f)
+  const isOpen = (t: ThreadSub): boolean => open !== null && threadKeyOf(t.repo.id, t.kind, t.number) === open
+  const ofOpen = (f: Feed): boolean => (f.kind === 'comments' || f.kind === 'reviews' ? isOpen(f.thread) : f.kind === 'state' && f.threads.some(isOpen))
+  for (const f of feeds) (f.kind === 'myReviews' || (f.kind === 'new' && repos.has(f.repo.id)) || ofOpen(f) ? first : rest).push(f)
   return { first, rest, of: eligible.length }
 }
 
@@ -1540,8 +1543,8 @@ export async function pollOnce(
   network: Network,
   forge: ForgeIds,
   me: string,
-  /** `name`: my DPNS name, for mentions (`@name`); an id is always matched. `full`: read every feed (Check now). */
-  opts: { now?: number; refreshSubs?: boolean; stop?: () => boolean; name?: string | null; full?: boolean } = {},
+  /** `name`: my DPNS name, for mentions (`@name`); an id is always matched. `full`: read every feed (Check now). `open`: the thread on screen ({@link splitPriority}). */
+  opts: { now?: number; refreshSubs?: boolean; stop?: () => boolean; name?: string | null; full?: boolean; open?: string | null } = {},
 ): Promise<PollResult> {
   const now = opts.now ?? Date.now()
   const p = prefix(network, me)
@@ -1578,7 +1581,7 @@ export async function pollOnce(
   if (stopped()) return { added: 0, feedsRead: 0, feedsTotal: feeds.length, failed: 0, subs }
   await idbPut('inbox', `${p}seen`, seen)
   const liveReviewFeeds = new Set(feeds.flatMap((f) => (f.kind === 'reviews' ? [f.thread.id] : [])))
-  const { first, rest, of } = splitPriority(feeds, subs, stored)
+  const { first, rest, of } = splitPriority(feeds, subs, stored, opts.open)
   const { round, next, all, polls } = planRound(first, rest, roundOffsets.get(p) ?? 0, opts.full === true)
   roundOffsets.set(p, next)
   const priority = { feeds: first.length, repos: new Set(first.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : []))).size, of, reviews: first.some((f) => f.kind === 'myReviews') }

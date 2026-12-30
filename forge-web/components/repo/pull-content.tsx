@@ -403,9 +403,16 @@ export function PullContent({
   const shown = data !== null && !isMembersOnlyTarget(data) ? standingOf(data.pull.state) : null
   const shownRef = useRef(shown)
   shownRef.current = shown
+  const threadRef = useRef<PullThread | null>(null)
+  threadRef.current = data !== null && !isMembersOnlyTarget(data) ? data : null
+  // For a re-read nobody asked for: one that fails leaves the page as it is.
+  const keepShown = useCallback(() => {
+    keep.current = threadRef.current === null ? null : { key: pullKey, thread: threadRef.current }
+  }, [pullKey])
   useEffect(() => {
     if (!ready) return
     const reread = (now?: PullStanding): void => {
+      keepShown()
       refreshed.current = true
       otherTab.current = now !== undefined && shownRef.current !== null && now !== shownRef.current ? (t) => standingOf(t.pull.state) === now : null
       reload()
@@ -426,7 +433,7 @@ export function PullContent({
       stop()
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [ready, network, home.repo.repoId, number, reload])
+  }, [ready, network, home.repo.repoId, number, reload, keepShown])
   // The inbox found something newer in this PR than the page shows (a review, a merge): read it
   // again, once per item, waiting for a node that has it.
   const newsAt = useThreadNewsAt(home.repo.repoId, 'pull', number)
@@ -434,11 +441,11 @@ export function PullContent({
   useEffect(() => {
     if (newsAt === null || seenAt === null || newsAt <= seenAt || newsAt <= newsRead.current) return
     newsRead.current = newsAt
-    keep.current = data === null || isMembersOnlyTarget(data) ? null : { key: pullKey, thread: data }
+    keepShown()
     refreshed.current = true
     otherTab.current = (t) => (threadSeenAt(t) ?? 0) >= newsAt
     reload()
-  }, [newsAt, seenAt, reload, data, pullKey])
+  }, [newsAt, seenAt, reload, keepShown])
   // "Refresh" on the draft-still-landing note: wait for the mark again (bounded).
   const retryDraft = useCallback(() => {
     draftGate.retry()
