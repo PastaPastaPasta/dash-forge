@@ -150,7 +150,8 @@ import { foldMirroredReviews, mirroredCommentText, nestThreadReplies } from '@/l
 import { shownHunk } from '@/lib/view/diff-hunk'
 import { BODY_MAX, utf8Length } from '@/lib/view/issue-query'
 import { readUntil, retryWhileMissing } from '@/lib/view/retry'
-import { announcePullChanged, onPullChanged, standingOf, STALE_AFTER_HIDDEN_MS, type PullStanding } from '@/lib/view/pull-changed'
+import { onShownAgain, useCountsFollow } from '@/hooks/use-stale-when-shown'
+import { announcePullChanged, onPullChanged, standingOf, type PullStanding } from '@/lib/view/pull-changed'
 import { createdDraftGate, draftStillLanding, isJustCreatedPull } from '@/lib/view/created-pull'
 import { forgetShownOwnReviews, ownReviewScope, rememberOwnReview, unshownOwnReviews, type OwnReview } from '@/lib/view/own-reviews'
 import { useSdk } from '@/hooks/use-sdk'
@@ -401,6 +402,7 @@ export function PullContent({
   // Merged, closed or answered in another tab, or while this one was in the background: read it
   // again, so a stale page never offers a Merge that is already done.
   const shown = data !== null && !isMembersOnlyTarget(data) ? standingOf(data.pull.state) : null
+  useCountsFollow(home.repo, pullKey, data === null ? null : isMembersOnlyTarget(data) ? data.open : data.pull.state.open)
   const shownRef = useRef(shown)
   shownRef.current = shown
   const threadRef = useRef<PullThread | null>(null)
@@ -420,18 +422,10 @@ export function PullContent({
     const stop = onPullChanged((c) => {
       if (c.network === network && c.repoId === home.repo.repoId && c.number === number) reread(c.state)
     })
-    let hiddenAt: number | null = null
-    const onVisibility = (): void => {
-      if (document.visibilityState === 'hidden') hiddenAt = Date.now()
-      else if (hiddenAt !== null && Date.now() - hiddenAt >= STALE_AFTER_HIDDEN_MS) {
-        hiddenAt = null
-        reread()
-      } else hiddenAt = null
-    }
-    document.addEventListener('visibilitychange', onVisibility)
+    const stopWatching = onShownAgain(() => reread())
     return () => {
       stop()
-      document.removeEventListener('visibilitychange', onVisibility)
+      stopWatching()
     }
   }, [ready, network, home.repo.repoId, number, reload, keepShown])
   // The inbox found something newer in this PR than the page shows (a review, a merge): read it
@@ -894,7 +888,8 @@ function PullPage({
   const verdictTone = verdictSummary(thread.approvals, thread.verdicts, pull.headOid)?.tone ?? null
   const authorNextTone = nextStepTone(verdictTone, actions.unmetRules.length)
   // One primary action: the merge for whoever can merge here now; else the review.
-  const mergeLeads = actions.canMerge && wide && !archived && !pull.state.draft && actions.unmetRules.length === 0 && verdictTone !== 'changes'
+  const [mergeBlocked, setMergeBlocked] = useState(false)
+  const mergeLeads = actions.canMerge && wide && !archived && !pull.state.draft && actions.unmetRules.length === 0 && verdictTone !== 'changes' && !mergeBlocked
   const authorNextBranch = pull.sourceRefName === null ? null : shortBranch(pull.sourceRefName)
   const authorNext = nextStepCopy(authorNextTone, repo.name, authorNextBranch, crossRepo)
   const nextInCard = authorNextStep && approvalsCard && tab === 'conversation' && !threadCollapsed
@@ -2304,6 +2299,7 @@ function PullPage({
                 extras={{
                   leads: mergeLeads,
                   onRunning: setMergeRunning,
+                  onBlocked: setMergeBlocked,
                   branchAhead: sync?.kind === 'ahead' ? { branch: shortBranch(pull.sourceRefName ?? ''), tip: sync.tip } : null,
                   checkSourceBranch,
                   onBranchDeleted: () => {

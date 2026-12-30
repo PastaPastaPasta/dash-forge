@@ -330,6 +330,7 @@ export {
   type ReleaseInput,
   readConsents,
   readConsentRows,
+  readConsentRowsOfRepos,
   type ConsentRow,
   revokeMember,
   setLock,

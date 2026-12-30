@@ -128,9 +128,17 @@ export interface TargetRow {
   readonly sealed?: boolean
 }
 
+/** What stands for a private issue's or PR's title where it is not decrypted. */
 export function privateThreadTitle(kind: 'issue' | 'pull'): string {
-  return kind === 'pull' ? 'Read private pull request' : 'Read private issue'
+  return kind === 'pull' ? 'Private pull request' : 'Private issue'
 }
+
+/** Whether `title` stands for one that is not decrypted, as this build or an earlier one stored it. */
+export function isPrivateThreadTitle(title: string): boolean {
+  return SEALED_TITLES.has(title)
+}
+
+const SEALED_TITLES: ReadonlySet<string> = new Set(['Private pull request', 'Private issue', 'Read private pull request', 'Read private issue', 'Encrypted (not readable here)'])
 
 /**
  * A row's title; an encrypted one says what it is rather than showing nothing: a public repo's
@@ -216,6 +224,8 @@ export interface CommentedTarget {
   readonly targetId: string
   readonly repoId: string
   readonly firstAt: number
+  /** My newest comment there. */
+  readonly lastAt: number
 }
 
 /** The threads of my newest comments (`comment.author`, `$createdAt` descending). */
@@ -233,9 +243,8 @@ export async function listMyCommentTargets(sdk: EvoSDK, forge: ForgeIds, me: str
   const byTarget = new Map<string, CommentedTarget>()
   for (const d of docs) {
     const prev = byTarget.get(d.targetId)
-    if (prev === undefined || d.$createdAt < prev.firstAt) {
-      byTarget.set(d.targetId, { targetId: d.targetId, repoId: d.repoId, firstAt: d.$createdAt })
-    }
+    const [firstAt, lastAt] = [Math.min(prev?.firstAt ?? d.$createdAt, d.$createdAt), Math.max(prev?.lastAt ?? d.$createdAt, d.$createdAt)]
+    byTarget.set(d.targetId, { targetId: d.targetId, repoId: d.repoId, firstAt, lastAt })
   }
   return [...byTarget.values()]
 }

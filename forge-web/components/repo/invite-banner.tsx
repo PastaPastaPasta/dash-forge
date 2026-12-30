@@ -20,7 +20,7 @@ import Link from 'next/link'
 import { useSearchParams } from '@/hooks/use-route'
 import { Check, ChevronDown, Copy, UserPlus } from 'lucide-react'
 import { CONSENT_LAG_RETRIES, acceptInvite, findConsent, holdsKeyShareSince, readConsentRows, readMembershipsCached, readMembershipsFresh, repoContractIds, type ConsentRow, type RepoRef } from '@/lib/repo'
-import type { Role } from '@/lib/rules/v2'
+import type { Membership, Role } from '@/lib/rules/v2'
 import { ROLE_LABEL, ROLE_SUMMARY, grantableRoles } from '@/lib/rules/roles'
 import { repoHref } from '@/hooks/use-query-param'
 import { BASE_PATH, shortRouteFor, withBasePath } from '@/lib/short-url'
@@ -31,7 +31,8 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { readUntil, retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { accessThreadKey, markThreadSeen } from '@/lib/view/inbox'
-import { inviteHandled, loadInviteMarks } from '@/lib/view/home-invites'
+import { answeredConsents, inviteHandled, loadInviteMarks, markConsentsHandled, removedSince } from '@/lib/view/home-invites'
+import { awaitAccess } from '@/lib/view/inbox-members'
 import { toast } from '@/hooks/use-toasts'
 import { usePollWhileVisible } from '@/hooks/use-poll-while-visible'
 import { refreshPrivateHome } from '@/hooks/use-private-home'
@@ -39,6 +40,7 @@ import { viewerRoleChanged } from '@/hooks/use-repo-chrome'
 import { useAuth } from '@/contexts/auth-context'
 import { useUiStore } from '@/hooks/use-ui-store'
 import { useWriteGuard } from '@/hooks/use-write-guard'
+import { UnlockMore } from '@/components/auth/unlock-more'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
 import { Button, buttonClass } from '@/components/ui/button'
@@ -104,7 +106,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
   const offered = invitedRole(params.get(INVITE_PARAM), repo.visibility)
   const suggested = suggestedRoleWords(offered)
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
-  const { identity, signer, locked, resuming, vaultsLoaded, vaultsError, lockedIdentity } = useAuth()
+  const { identity, signer, locked, resuming, vaultsLoaded, vaultsError, lockedIdentity, unlockScope } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
   const guard = useWriteGuard()
   const [confirming, setConfirming] = useState(false)
@@ -170,6 +172,10 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
     }
   }
   usePollWhileVisible(applies && ready && sdk !== null && shown === 'accepted', () => void look(), shown)
+  // Closed before the owner adds them: their notifications look for it on every check.
+  useEffect(() => {
+    if (applies && identity !== null && shown === 'accepted') void awaitAccess(network, identity, repo.repoId)
+  }, [applies, network, identity, repo.repoId, shown])
   // The repo opened before its key was shared: open it again once it is.
   const keySince = joined?.keySince
   const lookForKey = async (): Promise<void> => {
@@ -233,7 +239,13 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
                 </>
               )}
             </p>
-            {joined === null ? <p className="mt-0.5 text-[12px] text-anvil-600 dark:text-anvil-400">This page updates by itself once they do. You can also close it and come back later.</p> : null}
+            {joined === null ? <p className="mt-0.5 text-[12px] text-anvil-600 dark:text-anvil-400">This page updates by itself once they do. You can also close it: your notifications tell you.</p> : null}
+            {/* A reload keeps the signing key only: unlocked while they wait, the repo opens without another step. */}
+            {repo.visibility === 'private' && unlockScope === 'signing' ? (
+              <div className="mt-2">
+                <UnlockMore title="Unlock now, so the repo opens by itself" testId="invite-unlock" forgot={false} />
+              </div>
+            ) : null}
           </div>
         ) : (
           <>
@@ -292,10 +304,10 @@ export function Invitations({
 }: {
   repo: RepoRef
   /**
-   * The current members' identity ids (their consents are not pending), or null until they are
+   * The current members (their consents are not pending), or null until they are
    * read: until then no consent is listed as pending (a member's would be).
    */
-  members: readonly string[] | null
+  members: readonly Pick<Membership, 'identity' | 'createdAt'>[] | null
   /** The identity an add was refused for because they had not accepted, or null. */
   awaiting: string | null
   disabled: boolean
@@ -339,12 +351,32 @@ export function Invitations({
   // The invitee accepts in their own browser, and the node a read reaches may not have indexed it
   // yet: re-read while this page is open and visible, so a fresh accept shows without a reload.
   usePollWhileVisible(ready && sdk !== null, consents.reload, consents.data?.length ?? 0)
-  const pending = members === null ? [] : (consents.data ?? []).filter((c) => c.identity !== repo.ownerId && !members.includes(c.identity))
-  // Someone removed here, or dismissed on the home, agreed before that: still addable, but not waiting to be added.
+  const pending = members === null ? [] : (consents.data ?? []).filter((c) => c.identity !== repo.ownerId && !members.some((m) => m.identity === c.identity))
+  // Someone removed (here or elsewhere), or dismissed on the home, agreed before that: still addable, but not waiting to be added.
   const { identity } = useAuth()
-  const marks = useAsync(() => loadInviteMarks(network, identity!), [network, identity ?? '', repo.repoId, members?.join(',') ?? ''], { enabled: identity !== null })
-  const handled = pending.filter((c) => c.identity !== focus && inviteHandled(marks.data ?? {}, repo.repoId, c))
-  const waiting = marks.settled || identity === null ? pending.filter((c) => !handled.includes(c)) : []
+  const memberKey = members?.map((m) => m.identity).join(',') ?? ''
+  const joined = members === null ? [] : answeredConsents(members, (consents.data ?? []).filter((c) => c.identity !== repo.ownerId))
+  const joinedKey = joined.map((c) => `${c.identity}:${c.createdAt}`).join(',')
+  useEffect(() => {
+    if (identity !== null && joined.length > 0) void markConsentsHandled(network, identity, repo.repoId, joined)
+  }, [network, identity, repo.repoId, joinedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const settledBefore = useAsync(
+    async () => {
+      const marks = identity === null ? {} : await loadInviteMarks(network, identity)
+      const done = pending.filter((c) => inviteHandled(marks, repo.repoId, c))
+      const removed = await removedSince(sdk!, repo, pending.filter((c) => !done.includes(c)))
+      return new Set([...done, ...removed].map((c) => c.identity))
+    },
+    [ready, network, identity ?? '', repo.repoId, memberKey, pending.map((c) => `${c.identity}:${c.createdAt}`).join(',')],
+    { enabled: ready && sdk !== null && pending.length > 0 },
+  )
+  // Asked again after each read of the consents: a key share that could not be read is told apart then.
+  const { reload: resettle } = settledBefore
+  useEffect(() => {
+    if (consents.data !== null) resettle()
+  }, [consents.data, resettle])
+  const handled = pending.filter((c) => c.identity !== focus && settledBefore.data?.has(c.identity) === true)
+  const waiting = settledBefore.settled ? pending.filter((c) => !handled.includes(c)) : []
   const rows = (list: readonly ConsentRow[]): JSX.Element[] =>
     list.map((c) => <PendingInvite key={c.identity} id={c.identity} visibility={repo.visibility} disabled={disabled} focused={c.identity === focus} onPick={onPick} />)
   const link = inviteUrl(repo, role, ownerName)
@@ -370,7 +402,7 @@ export function Invitations({
           <ul aria-label="Ready to add">{rows(waiting)}</ul>
         </div>
       ) : null}
-      {marks.settled && handled.length > 0 ? (
+      {handled.length > 0 ? (
         <details className="mt-3 text-[12px] text-anvil-500 dark:text-anvil-400" data-testid="handled-invites">
           <summary className="hit-area w-fit cursor-pointer hover:text-anvil-700 coarse:inline-flex coarse:min-h-11 coarse:items-center dark:hover:text-anvil-200">
             Removed or dismissed ({handled.length})

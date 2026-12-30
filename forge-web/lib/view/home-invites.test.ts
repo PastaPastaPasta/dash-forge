@@ -3,8 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const chain = vi.hoisted(() => ({
   consents: {} as Record<string, { identity: string; createdAt: number }[] | 'throw'>,
   members: {} as Record<string, string[]>,
+  /** When every member of `members` was added. */
+  memberAt: Number.MAX_SAFE_INTEGER,
   consentReads: 0,
   memberReads: 0,
+  batchReads: 0,
+  held: [] as string[],
 }))
 vi.mock('../repo', async (orig) => ({
   ...(await orig<object>()),
@@ -14,9 +18,16 @@ vi.mock('../repo', async (orig) => ({
     if (rows === 'throw') throw new Error('node down')
     return rows
   },
+  readConsentRowsOfRepos: async (_sdk: unknown, _forge: unknown, ids: string[]) => {
+    chain.batchReads++
+    const rows = ids.map((id) => [id, chain.consents[id] ?? []] as const)
+    if (rows.some(([, r]) => r === 'throw')) throw new Error('node down')
+    return rows.flatMap(([, r]) => [...r]).length >= 100 ? null : new Map(rows)
+  },
+  holdsKeyShareSince: async (_sdk: unknown, _repo: unknown, identity: string) => chain.held.includes(identity),
   readMembershipsCached: async (_sdk: unknown, repo: { repoId: string }) => {
     chain.memberReads++
-    return (chain.members[repo.repoId] ?? []).map((identity) => ({ identity, role: 'writer', createdAt: 1 }))
+    return (chain.members[repo.repoId] ?? []).map((identity) => ({ identity, role: 'writer', createdAt: chain.memberAt }))
   },
 }))
 
@@ -34,7 +45,7 @@ import {
   inviteRepos,
   loadInviteMarks,
   markInviteHandled,
-  readPendingInvites,
+  readJoinRequests, readPendingInvites,
   resetInviteCache,
 } from './home-invites'
 
@@ -43,7 +54,7 @@ const sdk = {} as EvoSDK
 const repo = (key: string, over: Partial<DiscoveredRepo> = {}): DiscoveredRepo => ({ key, ownerId: 'ME', name: key, slug: key, description: '', createdAt: 0, visibility: 'public', ...over })
 
 beforeEach(() => {
-  Object.assign(chain, { consents: {}, members: {}, consentReads: 0, memberReads: 0 })
+  Object.assign(chain, { consents: {}, members: {}, consentReads: 0, memberReads: 0, batchReads: 0, held: [], memberAt: Number.MAX_SAFE_INTEGER })
   resetInviteCache()
   resetMemoryStores()
 })
@@ -90,11 +101,11 @@ describe('readPendingInvites', () => {
   it('reads members only for a repo with a fresh consent, and caches the consents a while', async () => {
     chain.consents = { A: [], B: [{ identity: 'X', createdAt: NOW - 10 }] }
     await readPendingInvites(sdk, 'testnet', 'ME', [repo('A'), repo('B')], {}, NOW)
-    expect([chain.consentReads, chain.memberReads]).toEqual([2, 1])
+    expect([chain.batchReads, chain.consentReads, chain.memberReads]).toEqual([1, 0, 1])
     await readPendingInvites(sdk, 'testnet', 'ME', [repo('A'), repo('B')], { 'B:X': NOW }, NOW + 1000)
-    expect([chain.consentReads, chain.memberReads]).toEqual([2, 1])
+    expect([chain.batchReads, chain.memberReads]).toEqual([1, 1])
     await readPendingInvites(sdk, 'testnet', 'ME', [repo('A'), repo('B')], {}, NOW + CONSENTS_TTL_MS)
-    expect(chain.consentReads).toBe(4)
+    expect([chain.batchReads, chain.consentReads]).toEqual([2, 0])
   })
 
   it('reads a failed repo again on the next visit', async () => {
@@ -103,6 +114,43 @@ describe('readPendingInvites', () => {
     chain.consents = { B: [{ identity: 'X', createdAt: NOW - 10 }] }
     const rows = await readPendingInvites(sdk, 'testnet', 'ME', [repo('B')], {}, NOW + 1)
     expect(rows.map((r) => r.identity)).toEqual(['X'])
+  })
+})
+
+describe('someone added, then removed elsewhere', () => {
+  it('is not ready to join once this browser saw them a member', async () => {
+    chain.consents = { A: [{ identity: 'X', createdAt: NOW - 10 }] }
+    chain.members = { A: ['X'] }
+    expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], {}, NOW)).toEqual([])
+    chain.members = {}
+    const marks = await loadInviteMarks('testnet', 'ME')
+    expect(marks).toEqual({ 'A:X': NOW - 10 })
+    expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], marks, NOW)).toEqual([])
+  })
+
+  it('is told by their copy of a private repo key, and asks again only by agreeing again', async () => {
+    chain.consents = { A: [{ identity: 'X', createdAt: NOW - 10 }], B: [{ identity: 'X', createdAt: NOW - 10 }] }
+    chain.held = ['X']
+    const rows = await readPendingInvites(sdk, 'testnet', 'ME', [repo('A', { visibility: 'private' }), repo('B')], {}, NOW)
+    expect(rows.map((r) => r.repo.key)).toEqual(['B'])
+    chain.consents = { A: [{ identity: 'X', createdAt: NOW + 5 }] }
+    chain.held = []
+    resetInviteCache()
+    expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A', { visibility: 'private' })], await loadInviteMarks('testnet', 'ME'), NOW + 6)).toHaveLength(1)
+  })
+})
+
+describe('someone who agreed again after a removal', () => {
+  it('shows once the member list, read before it, catches up', async () => {
+    chain.consents = { A: [{ identity: 'X', createdAt: NOW - 10 }] }
+    chain.members = { A: ['X'] }
+    chain.memberAt = NOW - 500
+    expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], {}, NOW)).toEqual([])
+    expect(await loadInviteMarks('testnet', 'ME')).toEqual({})
+    const mine = [{ id: 'A', ownerId: 'ME', name: 'a', private: false }]
+    expect(await readJoinRequests(sdk, 'testnet', 'ME', mine, {}, NOW)).toEqual({ rows: [], read: new Set(['A']), unsure: new Set(['A:X']) })
+    chain.members = {}
+    expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], {}, NOW)).toHaveLength(1)
   })
 })
 

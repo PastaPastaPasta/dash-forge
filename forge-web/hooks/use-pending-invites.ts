@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useAsync } from '@/hooks/use-async'
+import { checkInbox } from '@/hooks/use-inbox'
 import { useSdk } from '@/hooks/use-sdk'
 import type { DiscoveredRepo } from '@/lib/view'
 import { loadInviteMarks, markInviteHandled, readPendingInvites, type PendingInviteRow } from '@/lib/view/home-invites'
@@ -34,7 +35,7 @@ export function usePendingInvites(me: string, owned: readonly DiscoveredRepo[] |
     (row: PendingInviteRow) => {
       setHidden((h) => new Set(h).add(`${row.repo.key}:${row.identity}`))
       // Never before the consent itself, whatever this browser's clock says (it is compared with chain time).
-      void markInviteHandled(network, me, row.repo.key, row.identity, Math.max(Date.now(), row.at))
+      void markInviteHandled(network, me, row.repo.key, row.identity, Math.max(Date.now(), row.at)).then(checkInbox)
     },
     [network, me],
   )

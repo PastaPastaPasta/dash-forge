@@ -12,6 +12,7 @@ let configs: Record<string, unknown>[] = []
 let memberships: Record<string, Record<string, unknown>[]> = {}
 const created: string[] = []
 const flows: string[] = []
+let hasKey = true
 
 vi.mock('../sdk', async (importOriginal) => {
   const real = await importOriginal<typeof import('../sdk')>()
@@ -54,9 +55,14 @@ vi.mock('./private-members', () => ({
     return []
   }),
   holds: () => true,
-  runRepair: vi.fn(async () => {
-    flows.push('repair')
+  requireEncryptionKey: vi.fn(async () => {
+    if (!hasKey) throw new Error('has no encryption key yet')
   }),
+  shareKeyWith: vi.fn(async (_c: unknown, id: string, role: string) => {
+    flows.push(`share:${role}:${id}`)
+    return hasKey
+  }),
+  precheckAdd: vi.fn(async () => undefined),
   rotateRepoKey: vi.fn(async (_c: unknown, exclude: string[]) => {
     flows.push(`rotate-excluding:${exclude.join(',')}`)
     return 1
@@ -66,7 +72,7 @@ vi.mock('./private-members', () => ({
 import type { EncryptionOps } from '../auth/encryption-key'
 import type { WriteAuth } from '../sdk'
 import type { RepoRef } from './contract'
-import { MembersKeyMembershipError, changeMemberRole, grantMember, hasMembersKey, revokeMember } from './writes'
+import { MembersKeyMembershipError, PrivateMembershipError, changeMemberRole, grantMember, hasMembersKey, revokeMember } from './writes'
 
 const ALICE = 'HwhCv9N5BHsbGNLzDR4tnZnqJ6VxtwJSLsM4aUWn2Tnr'
 const BOB = 'CJao2MVHL4x3f2Ko2xTUibnZ8G1t9exTPtvJnCbHAgDH'
@@ -89,6 +95,7 @@ beforeEach(() => {
   memberships = {}
   created.length = 0
   flows.length = 0
+  hasKey = true
 })
 
 describe('membership changes of a public repo with members-only content', () => {
@@ -170,6 +177,69 @@ describe('membership changes of a public repo with members-only content', () => 
     await changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'reader', 'i5', ops)
     expect(created).toEqual(['delete', 'writer'])
     expect(flows).toEqual([])
+  })
+})
+
+describe('a role change in a private repo', () => {
+  const PRIVATE: RepoRef = { ...REPO, visibility: 'private' }
+
+  it('is refused without the unlocked key, before anything is written', async () => {
+    await expect(changeMemberRole(sdk, auth, PRIVATE, BOB, 'writer', 'reader', 'p0', null)).rejects.toBeInstanceOf(PrivateMembershipError)
+    expect([created, flows]).toEqual([[], []])
+  })
+
+  it('between Read, Triage and Write swaps the document and keeps the key, as dg does', async () => {
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 1 }],
+    }
+    await changeMemberRole(sdk, auth, PRIVATE, BOB, 'writer', 'triage', 'p1', ops)
+    expect(created).toEqual(['delete', 'writer'])
+    expect(flows).toEqual([])
+  })
+
+  it('from Maintain gives the new role first, then rotates through the key-aware removal', async () => {
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      maintainer: [{ $id: 'm', $ownerId: ALICE, memberId: BOB }],
+    }
+    await changeMemberRole(sdk, auth, PRIVATE, BOB, 'maintainer', 'writer', 'p2', ops)
+    expect(created).toEqual(['writer'])
+    expect(flows).toEqual(['wait', `remove:maintainer:${BOB}`])
+  })
+
+  it('to Maintain goes through the key-aware add', async () => {
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 1 }],
+    }
+    await changeMemberRole(sdk, auth, PRIVATE, BOB, 'writer', 'maintainer', 'p3', ops)
+    expect(flows).toEqual([`add:maintainer:${BOB}`])
+    expect(created).toEqual(['delete'])
+  })
+
+  it('from Bot shares the key once the new role is listed, and is refused first without a key to share it with', async () => {
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }],
+    }
+    hasKey = false
+    await expect(changeMemberRole(sdk, auth, PRIVATE, BOB, 'bot', 'writer', 'p4', ops)).rejects.toThrow(/no encryption key/)
+    expect([created, flows]).toEqual([[], []])
+    hasKey = true
+    await changeMemberRole(sdk, auth, PRIVATE, BOB, 'bot', 'writer', 'p5', ops)
+    expect(created).toEqual(['delete', 'writer'])
+    expect(flows).toEqual([`share:writer:${BOB}`])
+  })
+
+  it('says so when a public repo\'s former bot has no key to share it with yet', async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = {
+      consent: [{ $id: 'k', $ownerId: BOB }],
+      writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }],
+    }
+    hasKey = false
+    expect((await changeMemberRole(sdk, auth, REPO, BOB, 'bot', 'writer', 'p6', ops)).keyShared).toBe(false)
   })
 })
 

@@ -79,7 +79,8 @@ import { SupersededWriteError, UnconfirmedWriteError, previewCreate, previewDele
 import { useSdk } from '@/hooks/use-sdk'
 import { usePersonLabels } from '@/hooks/use-dpns-name'
 import { useAsync } from '@/hooks/use-async'
-import { useMarkThreadSeen } from '@/hooks/use-inbox'
+import { useCountsFollow, useStaleWhenShown } from '@/hooks/use-stale-when-shown'
+import { useMarkThreadSeen, useThreadNewsAt } from '@/hooks/use-inbox'
 import { threadSeenAt } from '@/lib/view/thread-seen'
 import { useIntent } from '@/hooks/use-intent'
 import { useFirstWrite } from '@/hooks/use-first-write'
@@ -174,16 +175,29 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   const current = useRef<{ aborted: boolean }>({ aborted: false })
   // Replies posted from the members-only page (a thread this reader cannot open), waited for alike.
   const replies = useRef<string[]>([])
+  // What someone else did, waited for by the next read only.
+  const news = useRef<((t: IssueThread) => boolean) | null>(null)
+  // What the page shows, kept when a re-read it started by itself fails.
+  const issueKey = `${contentKey(home.repo)}:${number}`
+  const keep = useRef<{ readonly key: string; readonly thread: IssueThread | MembersOnlyTarget } | null>(null)
   const { data: read, loading, error, reload } = useAsync<IssueThread | MembersOnlyTarget | null>(
     async (stop) => {
+      const kept = keep.current?.key === issueKey ? keep.current.thread : null
+      keep.current = null
       current.current.aborted = true
       const own = { aborted: false }
       current.current = own
       // Stopped by a newer read, or by useAsync (deps changed, or the page unmounted).
       const signal = { get aborted() { return own.aborted || stop.aborted } }
-      const want = [...expectations.current]
+      const remote = news.current
+      news.current = null
+      const want = [...expectations.current, ...(remote ? [remote] : [])]
       const load = (): Promise<IssueThread | MembersOnlyTarget | null> => loadIssueOrMembersOnly(sdk!, home.repo, number, network)
-      const first = await retryWhileMissing(load, justCreated ? 8 : 0, undefined, signal)
+      const first =
+        (await retryWhileMissing(load, justCreated ? 8 : 0, undefined, signal).catch((e: unknown) => {
+          if (kept === null) throw e
+          return kept
+        })) ?? kept
       // A members-only issue this reader cannot open: re-read only for a reply posted from it.
       if (first !== null && isMembersOnlyTarget(first)) {
         const t = await readTargetUntil(first, load, replies.current, signal)
@@ -203,7 +217,8 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   // The thread this reader can read (null too for a members-only issue it cannot open).
   const data = read === null || isMembersOnlyTarget(read) ? null : read
   // Read here: its notifications are read too.
-  useMarkThreadSeen(home.repo.repoId, 'issue', number, useMemo(() => threadSeenAt(read), [read]))
+  const seenAt = useMemo(() => threadSeenAt(read), [read])
+  useMarkThreadSeen(home.repo.repoId, 'issue', number, seenAt)
   const refresh = useCallback(
     (want?: (t: IssueThread) => boolean) => {
       if (want) expectations.current.push(want)
@@ -211,6 +226,24 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
     },
     [reload],
   )
+  // Commented on or closed by someone else while the page is open, or while it was in the
+  // background: read it again. A re-read nobody asked for that fails leaves the page as it is.
+  const thread = useRef<IssueThread | MembersOnlyTarget | null>(null)
+  thread.current = read
+  const rereadQuietly = useCallback(() => {
+    keep.current = thread.current === null ? null : { key: issueKey, thread: thread.current }
+    reload()
+  }, [reload, issueKey])
+  const newsAt = useThreadNewsAt(home.repo.repoId, 'issue', number)
+  const newsRead = useRef(0)
+  useEffect(() => {
+    if (newsAt === null || seenAt === null || newsAt <= seenAt || newsAt <= newsRead.current) return
+    newsRead.current = newsAt
+    news.current = (t) => (threadSeenAt(t) ?? 0) >= newsAt
+    rereadQuietly()
+  }, [newsAt, seenAt, rereadQuietly])
+  useStaleWhenShown(rereadQuietly, ready)
+  useCountsFollow(home.repo, issueKey, read === null ? null : isMembersOnlyTarget(read) ? read.open : read.issue.state.open)
 
   // Who may mirror: an imported item of theirs shows its original author and date (FG-6).
   const trust = useMirrorTrust(home.repo)
@@ -352,7 +385,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
   if (!Number.isFinite(number)) return <EmptyState icon={CircleDot} title="No issue addressed" body="Add &number= to the URL." />
   // A members-only page re-reading for a reply it posted stays up meanwhile.
   if (loading && !data && !isMembersOnlyTarget(read)) return <LoadingBlock label="Loading issue" onRetry={reload} />
-  if (error) return <ErrorState message={error} onRetry={reload} />
+  if (error && !read) return <ErrorState message={error} onRetry={reload} />
   if (isMembersOnlyTarget(read)) {
     const posted = (id: string): void => {
       replies.current.push(id)
@@ -653,6 +686,10 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
     quoteGate.check(publicTextOf(`${edit.title}\n${edit.body}`, editIsPublic(issue) ? undefined : issue.audience), membersTexts, () => setPending(edit), { before: `${issue.title}\n${issue.body}` })
   }
 
+  const makeMinePublic = isAuthor && (issue.audience === 'members' || issue.audience === 'specificPeople') && home.repo.visibility === 'public'
+  const makeOthersPublic = canBundle && !isAuthor && bundleable(issue.audience) && publicRepo
+  const makeThreadPublic = canBundle && isMaintainer && othersInThread && (threadPosts.length > 1 || issue.audience !== 'members')
+
   return (
     <AuthorRolesProvider owner={home.repo.ownerId} members={members} authors={threadAuthorIds(issue.author, timeline)}>
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
@@ -680,8 +717,8 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
             </div>
           ) : (
             <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-              {/* on a phone the title takes the row and the actions wrap below it, not past the page's edge */}
-              <h1 className="min-w-0 basis-full break-words text-2xl sm:flex-1">
+              {/* on a phone the title takes the row unless Edit is all there is beside it */}
+              <h1 className={cn('min-w-0 break-words text-2xl sm:flex-1', makeMinePublic || makeOthersPublic || makeThreadPublic ? 'basis-full' : 'flex-1')}>
                 {issue.title || '(untitled)'} <span className="font-mono font-normal text-anvil-500 dark:text-anvil-400" data-testid="issue-number">{numberLabel(issue.number, shownUpstreamNumber(issue, home.repo, members))}</span>
               </h1>
               {isAuthor ? (
@@ -695,17 +732,17 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
                   <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
                 </Button>
               ) : null}
-              {isAuthor && (issue.audience === 'members' || issue.audience === 'specificPeople') && home.repo.visibility === 'public' ? (
+              {makeMinePublic ? (
                 <MakePublicButton
                   onClick={() => setPending({ kind: 'makePublic', id: null, quoted: quotedPost(`${issue.title}\n${issue.body}`, issue.author, 'issue'), letter: issue.audience === 'specificPeople' })}
                   disabled={guard.disabledReason !== null || archived || longEditBlock(issue.long) !== null}
                   title={longEditBlock(issue.long) ?? undefined}
                 />
               ) : null}
-              {canBundle && !isAuthor && bundleable(issue.audience) && publicRepo ? (
+              {makeOthersPublic ? (
                 <MakeOthersPublicButton onClick={() => setBundleAsk([{ type: 'issue', id: issue.id }])} />
               ) : null}
-              {canBundle && isMaintainer && othersInThread && (threadPosts.length > 1 || issue.audience !== 'members') ? (
+              {makeThreadPublic ? (
                 <MakeOthersPublicButton thread onClick={() => setBundleAsk(threadPosts)} />
               ) : null}
             </div>
@@ -720,7 +757,7 @@ export function IssueContent({ home, addr, number }: { home: RepoHome; addr?: Re
               {open ? <CircleDot className="h-3.5 w-3.5" aria-hidden /> : skipped ? <CircleSlash className="h-3.5 w-3.5" aria-hidden /> : <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />}
               {open ? 'Open' : 'Closed'}
             </span>
-            <span className="inline-flex flex-wrap items-center gap-1.5 text-anvil-500 dark:text-anvil-400">
+            <span className="inline-flex flex-wrap items-center gap-1.5 text-anvil-500 max-sm:order-last max-sm:basis-full dark:text-anvil-400">
               <Byline author={issue.author} createdAt={issue.createdAt} origin={origin} verb="opened this issue" link={false} />
             </span>
             {addr ? (

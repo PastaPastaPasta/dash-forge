@@ -22,7 +22,7 @@ vi.mock('@/components/landing-page', () => ({ LandingContent: () => <div data-te
 vi.mock('@/components/author', () => ({ Author: ({ identityId }: { identityId: string }) => <span>{identityId}</span> }))
 vi.mock('@/components/ui/network-badge', () => ({ isForgeDeployed: () => true }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => auth }))
-vi.mock('@/hooks/use-inbox', () => ({ useInboxStore: () => store, useInboxActions: () => actions }))
+vi.mock('@/hooks/use-inbox', () => ({ useInboxStore: () => store, useInboxActions: () => actions, checkInbox: () => undefined }))
 vi.mock('@/hooks/use-dpns-name', () => ({ useDpnsName: () => 'maint.dash' }))
 vi.mock('@/hooks/use-sdk', () => ({ useSdk: () => sdkState }))
 vi.mock('@/hooks/use-thread-states', () => ({

@@ -74,6 +74,7 @@ import {
   readTargetsByIds,
   repoLite,
   targetDoc,
+  isPrivateThreadTitle,
   privateThreadTitle,
   titleOf,
   type RepoLite,
@@ -154,10 +155,17 @@ export const MAX_THREADS = 30
 export const ROUND_BUDGET = 12
 /**
  * Repos whose new issues and PRs are read every poll ({@link splitPriority}): with the S2 feed, 9
- * priority feeds at most, so a poll reads 16 at most (12 before), each one indexed query whose page
+ * priority feeds at most and {@link PRIORITY_THREADS} threads' comments, so a poll reads 19 at most, each one indexed query whose page
  * is empty when nothing happened. A pull request on screen adds its own (four, or five).
  */
 export const PRIORITY_REPOS = 4
+/**
+ * Followed threads whose comments are read every poll too ({@link splitPriority}): the ones something
+ * happened in last, within {@link ACTIVE_THREAD_MS}. An answer to a fresh question then arrives with
+ * the close that followed it, not minutes later.
+ */
+export const PRIORITY_THREADS = 3
+export const ACTIVE_THREAD_MS = 48 * 60 * 60_000
 /** Rotating feeds read per poll at least, however many priority ones there are. */
 export const MIN_ROTATION = 7
 /** Rotating feeds one Check now reads at most, one by one (a capped watch list holds a couple of hundred). */
@@ -227,6 +235,8 @@ export interface ThreadSub {
   readonly reasons?: readonly ThreadReason[]
   /** When I joined the thread (the earliest reason): activity before it is not news to me. */
   readonly since: number
+  /** My newest comment there, once I made one (an earlier build stored none). */
+  readonly activeAt?: number
   /** The PR's author, not a member, asked me for a review (an `authorEvent`): its author events are read. */
   readonly viaAuthor?: boolean
   /** Its writer (an earlier build stored none): whose thread a hide is about. */
@@ -305,6 +315,8 @@ export interface InboxItem {
   readonly reason?: ItemReason
   /** A `repoPublic` item that says I was given access to the repo instead ({@link accessItems}). */
   readonly access?: true
+  /** A `repoPublic` item that says `actor` is ready to join a repo I own instead (`./inbox-members`). */
+  readonly joins?: true
 }
 
 // ---------------------------------------------------------------------------
@@ -404,12 +416,13 @@ const PRIORITY_REASONS: ReadonlySet<RepoReason> = new Set<RepoReason>(['owner', 
 /**
  * `feeds` split into those read every poll (`first`) and those read in turn (`rest`): the new
  * issues and PRs of the {@link PRIORITY_REPOS} repos I own or belong to whose newest issue or PR in
- * `items` is newest (owned ones first on a tie), the reviews on my PRs (S2), and what can happen in
- * the thread on screen (`open`, a {@link threadKeyOf} key). Both keep `feeds`' order;
+ * `items` is newest (owned ones first on a tie), the reviews on my PRs (S2), the comments of the
+ * {@link PRIORITY_THREADS} threads active last (when `now` is given), and what can happen in the thread on screen (`open`, a {@link threadKeyOf} key). Both keep `feeds`' order;
  * `of`: how many repos with new-item feeds could have been picked.
  */
-export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items: readonly InboxItem[], open: string | null = null): { first: Feed[]; rest: Feed[]; of: number } {
+export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items: readonly InboxItem[], open: string | null = null, now?: number): { first: Feed[]; rest: Feed[]; of: number } {
   const latest = new Map<string, number>()
+  const active = now === undefined ? new Set<string>() : activeThreads(feeds, items, now)
   for (const i of items) if (i.kind === 'issue' || i.kind === 'pull') latest.set(i.repo.id, Math.max(latest.get(i.repo.id) ?? 0, i.at))
   const planned = new Set(feeds.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : [])))
   const eligible = subs.repos.filter((r) => PRIORITY_REASONS.has(r.reason) && planned.has(r.repo.id))
@@ -424,8 +437,21 @@ export function splitPriority(feeds: readonly Feed[], subs: Subscriptions, items
   const rest: Feed[] = []
   const isOpen = (t: ThreadSub): boolean => open !== null && threadKeyOf(t.repo.id, t.kind, t.number) === open
   const ofOpen = (f: Feed): boolean => (f.kind === 'comments' || f.kind === 'reviews' ? isOpen(f.thread) : f.kind === 'state' && f.threads.some(isOpen))
-  for (const f of feeds) (f.kind === 'myReviews' || (f.kind === 'new' && repos.has(f.repo.id)) || ofOpen(f) ? first : rest).push(f)
+  for (const f of feeds) (f.kind === 'myReviews' || (f.kind === 'new' && repos.has(f.repo.id)) || (f.kind === 'comments' && active.has(f.thread.id)) || ofOpen(f) ? first : rest).push(f)
   return { first, rest, of: eligible.length }
+}
+
+function activeThreads(feeds: readonly Feed[], items: readonly InboxItem[], now: number): Set<string> {
+  const lastAt = new Map<string, number>()
+  for (const i of items) if (i.target) lastAt.set(threadKey(i), Math.max(lastAt.get(threadKey(i)) ?? 0, i.at))
+  return new Set(
+    feeds
+      .flatMap((f) => (f.kind === 'comments' ? [{ id: f.thread.id, at: Math.max(f.thread.since, f.thread.activeAt ?? 0, lastAt.get(threadKeyOf(f.thread.repo.id, f.thread.kind, f.thread.number)) ?? 0) }] : []))
+      .filter((t) => t.at >= now - ACTIVE_THREAD_MS)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, PRIORITY_THREADS)
+      .map((t) => t.id),
+  )
 }
 
 /** How many rotating feeds a regular poll reads beside `priority` priority ones. */
@@ -1130,6 +1156,8 @@ export async function computeSubscriptions(
   for (const c of commentedTargets) {
     const t = commentedRows.get(c.targetId)
     follow(t, t ? repoById.get(t.repoId) : undefined, 'commented', c.firstAt)
+    const sub = byThread.get(c.targetId)
+    if (sub) byThread.set(c.targetId, { ...sub, activeAt: c.lastAt })
   }
   // Assigned, asked to review (QW2-009): the assignment or request itself is news, so the thread
   // is followed from just before it.
@@ -1353,10 +1381,13 @@ export async function markRead(network: Network, me: string, ids?: readonly stri
   }
 }
 
-/** Which items to drop to stay within `max`: the oldest read ones, then the oldest. */
+/**
+ * Which items to drop to stay within `max`: the oldest read ones, then the oldest. A read "ready to
+ * join" goes by age: dropped before older ones, the next poll would find it new.
+ */
 export function itemsToDrop(items: readonly InboxItem[], max = MAX_ITEMS): string[] {
   if (items.length <= max) return []
-  const oldestFirst = [...items].sort((a, b) => Number(b.read) - Number(a.read) || a.at - b.at)
+  const oldestFirst = [...items].sort((a, b) => Number(b.read && b.joins !== true) - Number(a.read && a.joins !== true) || a.at - b.at)
   return oldestFirst.slice(0, items.length - max).map((i) => i.id)
 }
 
@@ -1503,7 +1534,7 @@ export interface PollResult {
   readonly failed: number
   readonly subs: Subscriptions
   /** The feeds read every poll: how many, of how many repos of the `of` I belong to, and the reviews on my PRs ({@link splitPriority}). */
-  readonly priority?: { readonly feeds: number; readonly repos: number; readonly of: number; readonly reviews: boolean }
+  readonly priority?: { readonly feeds: number; readonly repos: number; readonly of: number; readonly reviews: boolean; readonly threads?: number }
   /** How many regular polls read every other feed ({@link planRound}). */
   readonly polls?: number
   /** Every feed was read this time. */
@@ -1532,10 +1563,10 @@ export function feedsNote(f: FeedsRead): string {
   if (polls <= 1) return `This tab reads all ${plural(f.total, 'feed')} every minute.${failed} ${own}`
   const p = f.priority
   const repos = p === undefined || p.repos === 0 ? null : p.repos < p.of ? `your ${plural(p.repos, 'busiest repo')}` : 'your repos'
-  const kinds = [repos === null ? null : `new issues and pull requests in ${repos}`, p?.reviews ? 'reviews on your pull requests' : null].filter((k) => k !== null)
+  const kinds = [repos === null ? null : `new issues and pull requests in ${repos}`, p?.reviews ? 'reviews on your pull requests' : null, p?.threads ? 'comments on your latest threads' : null].filter((k) => k !== null)
   const rest = f.total - (p?.feeds ?? 0)
   const turn = `in turn, each about every ${plural(Math.ceil((polls * POLL_MS) / 60_000), 'minute')}`
-  const how = kinds.length > 0 ? `: ${kinds.join(' and ')} every minute, the other ${rest} ${turn}` : ` ${turn}`
+  const how = kinds.length > 0 ? `: ${kinds.length > 2 ? `${kinds.slice(0, -1).join(', ')}, and ${kinds.at(-1)}` : kinds.join(' and ')} every minute, the other ${rest} ${turn}` : ` ${turn}`
   const now = rest > FULL_CHECK_MAX ? `Check now reads ${FULL_CHECK_MAX} of them at once.` : 'Check now reads all of them.'
   const last = f.all ? ' The last check read all of them.' : ''
   return `This tab reads ${plural(f.total, 'feed')}${how}. ${now}${last}${failed} ${own}`
@@ -1591,10 +1622,10 @@ export async function pollOnce(
   if (stopped()) return { added: 0, feedsRead: 0, feedsTotal: feeds.length, failed: 0, subs }
   await idbPut('inbox', `${p}seen`, seen)
   const liveReviewFeeds = new Set(feeds.flatMap((f) => (f.kind === 'reviews' ? [f.thread.id] : [])))
-  const { first, rest, of } = splitPriority(feeds, subs, stored, opts.open)
+  const { first, rest, of } = splitPriority(feeds, subs, stored, opts.open, now)
   const { round, next, all, polls } = planRound(first, rest, roundOffsets.get(p) ?? 0, opts.full === true)
   roundOffsets.set(p, next)
-  const priority = { feeds: first.length, repos: new Set(first.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : []))).size, of, reviews: first.some((f) => f.kind === 'myReviews') }
+  const priority = { feeds: first.length, repos: new Set(first.flatMap((f) => (f.kind === 'new' ? [f.repo.id] : []))).size, of, reviews: first.some((f) => f.kind === 'myReviews'), threads: first.filter((f) => f.kind === 'comments').length }
 
   const existing = new Set(stored.map((i) => i.id))
   // When I last saw each thread (its page, or my own action on it): what happened before is read.
@@ -1885,10 +1916,11 @@ export function threadKeyOf(repoId: string, kind: 'issue' | 'pull', number: numb
   return `${repoId}:${kind}:${number}`
 }
 
-/** The thread an item belongs to (a repo's being made public, or adding me, is its own, apart from its pushes). */
+/** The thread an item belongs to (a repo's being made public, adding me, or each person ready to join it, is its own, apart from its pushes). */
 export function threadKey(item: InboxItem): string {
   if (item.target) return threadKeyOf(item.repo.id, item.target.kind, item.target.number)
   if (item.access === true) return accessThreadKey(item.repo.id)
+  if (item.joins === true) return `${item.repo.id}:join:${item.actor}`
   return item.kind === 'repoPublic' ? `${item.repo.id}:repoPublic` : `${item.repo.id}:push`
 }
 
@@ -1906,7 +1938,7 @@ export function groupThreads(items: readonly InboxItem[]): InboxThread[] {
       const sorted = [...list].sort((a, b) => b.at - a.at)
       const newest = sorted[0] as InboxItem
       // The newest item's title is the thread's (an edit renames it).
-      const target = newest.repo.private && newest.target?.title === 'Encrypted (not readable here)'
+      const target = newest.repo.private && newest.target !== undefined && isPrivateThreadTitle(newest.target.title)
         ? { ...newest.target, title: privateThreadTitle(newest.target.kind) }
         : newest.target
       return { key, repo: newest.repo, ...(target ? { target } : {}), items: sorted, unread: sorted.filter((i) => !i.read).length }
@@ -1963,6 +1995,12 @@ const PARTICIPATION_TYPES: ReadonlySet<string> = new Set([DOC.repo, DOC.issue, D
 export function refreshesSubscriptions(kind: string): boolean {
   const [verb, type] = kind.split(':')
   return (verb === 'create' || verb === 'delete') && type !== undefined && PARTICIPATION_TYPES.has(type)
+}
+
+/** Whether a write of this kind changes who waits to be added to a repo (a member added or removed). */
+export function changesMembers(kind: string): boolean {
+  const [, type] = kind.split(':')
+  return type === DOC.maintainer || type === DOC.writer
 }
 
 // ---------------------------------------------------------------------------

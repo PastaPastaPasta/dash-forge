@@ -20,7 +20,9 @@ import { runtimeBasePath } from '@/lib/short-url'
 import type { EvoSDK } from '@dashevo/evo-sdk'
 import { readStandingBans } from '@/lib/repo/bans'
 import type { RepoRef } from '@/lib/repo'
+import { accessAnswered, pollJoinRequests } from '@/lib/view/inbox-members'
 import {
+  changesMembers,
   refreshesSubscriptions,
   threadKey,
   POLL_MS,
@@ -85,6 +87,11 @@ const PARTICIPATION_DELAY_MS = 2_000
 /** Ask the poller for a round now, recomputing subscriptions (queued if one is in flight); `full`: every feed. */
 function nudge(full = false): void {
   set({ nudge: { n: useInboxStore.getState().nudge.n + 1, refreshSubs: true, full } })
+}
+
+/** Ask the poller for a regular round now (someone waiting to join was dismissed). */
+export function checkInbox(): void {
+  set({ nudge: { n: useInboxStore.getState().nudge.n + 1, refreshSubs: false, full: false } })
 }
 
 /** The thread on screen ({@link useThreadNewsAt}): every poll reads what can happen in it. */
@@ -197,7 +204,10 @@ export function useInboxPoller(): void {
       try {
         const sdk = await ensureSdk(network)
         if (name === undefined) name = await resolveDpnsName(sdk, identity, network)
-        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs, full, stop: () => cancelled, name: name ?? null, open: openThread })
+        const answered = refreshSubs || (await accessAnswered(sdk, network, forge, identity, await loadSubs(network, identity)).catch(() => false))
+        const r = await pollOnce(sdk, network, forge, identity, { refreshSubs: answered, full, stop: () => cancelled, name: name ?? null, open: openThread })
+        if (cancelled || useInboxStore.getState().owner !== owner) return
+        await pollJoinRequests(sdk, network, identity, r.subs, { stop: () => cancelled }).catch(() => undefined)
         if (cancelled || useInboxStore.getState().owner !== owner) return
         const at = Date.now()
         writeLastPoll(network, identity, at, clearsAtStart)
@@ -234,10 +244,17 @@ export function useInboxPoller(): void {
     // refresh (up to SUBS_TTL_MS) or a reload. The write is confirmed; a short wait lets the
     // other nodes a read may reach catch up.
     let participation: ReturnType<typeof setTimeout> | null = null
+    let refreshAfter = false
     const offSpend = onSpendRecorded((e) => {
-      if (e.identityId !== identity || e.network !== network || !refreshesSubscriptions(e.kind)) return
+      if (e.identityId !== identity || e.network !== network) return
+      const refresh = refreshesSubscriptions(e.kind)
+      if (!refresh && !changesMembers(e.kind)) return
+      refreshAfter ||= refresh
       if (participation !== null) clearTimeout(participation)
-      participation = setTimeout(() => void run(true), PARTICIPATION_DELAY_MS)
+      participation = setTimeout(() => {
+        void run(refreshAfter)
+        refreshAfter = false
+      }, PARTICIPATION_DELAY_MS)
     })
     // The notifications page itself checks at once.
     if (isInboxPage(window.location.pathname, runtimeBasePath())) {

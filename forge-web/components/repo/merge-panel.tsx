@@ -49,7 +49,7 @@ import { mergeReaders, missingFromClosure } from '@/lib/merge/verify'
 import { MEMBERS_MESSAGE_WARNING, mergeMessage, mergeSourceLabel, squashDraft, type MergeCheck, type MergeInput, type SquashAuthors } from '@/lib/merge/engine'
 import { checkMergeInWorker, runMergeInWorker } from '@/lib/merge/client'
 import { MergeStepError, mergeSteps, retryLabel, runFor, runMergeSteps, type MergeRun, type MergeStepId } from '@/lib/merge/runner'
-import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, handoffLink, mergedTitle } from '@/lib/view/pull-actions'
+import { bypassValue, mergeButton, mergeGate, mergePacksNothing, mergeRefProblem, mergeStops, handoffLink, mergedTitle } from '@/lib/view/pull-actions'
 import { recordPolicyBypass } from '@/lib/repo'
 import { publishMergeIndex } from '@/lib/merge/locator'
 import { sealArtifact } from '@/lib/repo/private-writes'
@@ -172,6 +172,7 @@ export function MergePanel({
   deleteBranch = null,
   closeIssues = null,
   onRunning,
+  onBlocked,
   leads = true,
   active = true,
   unmetRules = [],
@@ -209,6 +210,8 @@ export function MergePanel({
   closeIssues?: CloseIssuesOption | null
   /** Told when a merge starts and ends here (the page keeps the panel mounted meanwhile). */
   onRunning?: (running: boolean) => void
+  /** Told whether something here stops the merge (conflicts, a rule, a method): then it is not the page's primary action. */
+  onBlocked?: (blocked: boolean) => void
   /** Merging is the page's primary action (not while changes are requested). */
   leads?: boolean
   /** False while the page keeps the panel mounted but hidden: no merge check runs meanwhile. */
@@ -502,6 +505,14 @@ export function MergePanel({
   // Once this panel's merge has landed there is nothing left to merge: no method, button or cost.
   const mergeable = !mergedHere && (button.kind === 'fast-forward' || button.kind === 'merge-commit')
 
+  const stops = mergeStops({ kind: button.kind, landed: mergedHere || newTip !== null, unlockFirst, retrying: failure !== null, gateOpen: gate.enabled, methodAllowed })
+  useEffect(() => {
+    onBlocked?.(stops)
+    return () => {
+      if (stops) onBlocked?.(false)
+    }
+  }, [stops, onBlocked])
+
   const start = useCallback(async (bypass: readonly string[] | null) => {
     if (reader === null || baseOnly === null || busy || refProblem !== null) return
     // Stored storage settings are sealed in this tab (a resumed session): the button is disabled
@@ -738,7 +749,7 @@ export function MergePanel({
                 )}
               </select>
               <Button
-                variant={gate.bypassing && failure === null ? 'danger' : leads || failure !== null ? 'primary' : 'outline'}
+                variant={gate.bypassing && failure === null ? 'danger' : (leads && !stops) || failure !== null ? 'primary' : 'outline'}
                 onClick={onMergeClick}
                 loading={busy}
                 disabled={!unlockFirst && ((!gate.enabled && failure === null) || !methodAllowed || busy || newTip !== null || guard.disabledReason !== null || publicReader === null)}

@@ -66,8 +66,8 @@ describe('a specific-people issue or PR (enc v0x04)', () => {
     expect(rowTitleOf(one as never)).toBe('Issue to 1 person')
     expect(rowTitleOf(members as never, 'patch')).toBe('Members-only pull request')
     const privateThread = { ...members, vis: 'private' }
-    expect(mineTitleOf(privateThread as never, 'issue')).toBe('Read private issue')
-    expect(mineTitleOf(privateThread as never, 'pull')).toBe('Read private pull request')
+    expect(mineTitleOf(privateThread as never, 'issue')).toBe('Private issue')
+    expect(mineTitleOf(privateThread as never, 'pull')).toBe('Private pull request')
     expect(mineTitleOf(letter as never, 'pull')).toBe('Pull request to 3 people')
     expect(mineTitleOf(members as never, 'issue')).toBe('Members-only issue')
     // The row shows its title (who it went to, by count), not a members-only one.

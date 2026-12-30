@@ -45,6 +45,8 @@ import {
   planRound,
   pollOnce,
   rotationBudget,
+  ACTIVE_THREAD_MS,
+  PRIORITY_THREADS,
   splitPriority,
   threadKeyOf,
   type InboxItem,
@@ -102,6 +104,16 @@ describe('splitPriority', () => {
     const { first } = splitPriority(feeds, s, [], threadKeyOf(ELSEWHERE.id, 'pull', 2))
     expect(first.map(feedKey).sort()).toEqual([`comments:${pull(2).id}`, `reviews:${pull(2).id}`, `state:event:${ELSEWHERE.id}`, `state:transition:${ELSEWHERE.id}`].sort())
     expect(splitPriority(feeds, s, []).first).toEqual([])
+  })
+
+  it(`reads the comments of the ${PRIORITY_THREADS} threads active last every poll, and of none gone quiet`, () => {
+    const now = 10 * ACTIVE_THREAD_MS
+    const threads = [1, 2, 3, 4, 5].map((n) => ({ ...thread(n), since: n === 5 ? 1 : now - n * 1000 }))
+    const s = subs([], threads)
+    const feeds = planFeeds(s, DEFAULT_PREFS, ME)
+    expect(splitPriority(feeds, s, [], null, now).first.map(feedKey).sort()).toEqual([1, 2, 3].map((n) => `comments:${thread(n).id}`).sort())
+    const answered: InboxItem = { id: 'x', kind: 'state', repo: threads[4]!.repo, target: { kind: threads[4]!.kind, number: threads[4]!.number, title: '' }, what: 'closed', actor: CONTRIB, at: now, read: false }
+    expect(splitPriority(feeds, s, [answered], null, now).first.map(feedKey)).toContain(`comments:${thread(5).id}`)
   })
 })
 
@@ -170,7 +182,7 @@ describe('the poll', () => {
     expect(r.all).toBe(true)
     expect(r.feedsRead).toBe(r.feedsTotal)
     expect(new Set(reads).size).toBe(r.feedsTotal)
-    expect(r.priority).toEqual({ feeds: 2, repos: 1, of: 1, reviews: false })
+    expect(r.priority).toEqual({ feeds: 5, repos: 1, of: 1, reviews: false, threads: 3 })
   })
 })
 
@@ -185,6 +197,7 @@ describe('feedsNote', () => {
     expect(feedsNote({ read: 16, total: 120, failed: 0, priority: { feeds: 8, repos: 4, of: 9, reviews: false }, polls: 15 })).toBe(
       `This tab reads 120 feeds: new issues and pull requests in your 4 busiest repos every minute, the other 112 in turn, each about every 15 minutes. Check now reads ${FULL_CHECK_MAX} of them at once. Your own actions never notify you.`,
     )
+    expect(feedsNote({ read: 12, total: 34, failed: 0, priority: { feeds: 6, repos: 1, of: 1, reviews: true, threads: 3 }, polls: 4 })).toContain('new issues and pull requests in your repos, reviews on your pull requests, and comments on your latest threads every minute, the other 28')
     expect(feedsNote({ read: 9, total: 9, failed: 0, polls: 1 })).toBe('This tab reads all 9 feeds every minute. Your own actions never notify you.')
     expect(feedsNote({ read: 0, total: 0, failed: 0 })).toBe('Your own actions never notify you.')
   })

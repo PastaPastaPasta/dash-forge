@@ -323,7 +323,15 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         }
       >
         {home.private?.access === 'member' ? (
-          <PrivateMembers home={home} session={home.private.session} invitee={invitee} />
+          <PrivateMembers
+            home={home}
+            session={home.private.session}
+            invitee={invitee}
+            onMaintainer={(member, now) => {
+              if (now) share.afterAdd(member)
+              else void share.afterRemoval(member).then(setRotate, () => undefined)
+            }}
+          />
         ) : (
         <>
         {members.loading ? (
@@ -427,7 +435,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             {awaiting !== typed ? <ConsentCheck identity={typed} check={consent} {...(acceptHref !== undefined ? { acceptHref } : {})} /> : null}
             <Invitations
               repo={repo}
-              members={members.data === null ? null : memberRows.map((m) => m.identity)}
+              members={members.data === null ? null : memberRows}
               awaiting={awaiting}
               disabled={blockedByGuard}
               role={role}
@@ -513,9 +521,9 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
         </ConfirmDialog>
         {org.dialog}
         <MemberEnvOutcomeView home={home} flow={envFlow} />
-        {rotate ? <RotateCredentialsNote /> : null}
         </>
         )}
+        {rotate ? <RotateCredentialsNote /> : null}
         <MembersContentSetting home={home} maintainer={maintainer} />
       </Section>
       </SettingsPane>

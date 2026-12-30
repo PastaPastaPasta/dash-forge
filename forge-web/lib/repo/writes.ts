@@ -1463,14 +1463,14 @@ export async function findMembership(sdk: EvoSDK, repo: RepoRef, role: Role, mem
 
 /**
  * A member already holds a `writer` document of another role. A `writer` document is immutable:
- * a role change is a removal and a new add (their consent still stands).
+ * a role change is a removal and a new add (their consent still stands; {@link changeMemberRole}).
  */
 export class MemberRoleTakenError extends Error {
   constructor(
     readonly memberId: string,
     readonly held: Role | null,
   ) {
-    super(`they are already a ${held ?? 'member'} here: to change their role, remove them and add them again as the new role`)
+    super(`they are already a ${held ?? 'member'} here: change their role in Settings → Members`)
     this.name = 'MemberRoleTakenError'
   }
 }
@@ -1513,10 +1513,9 @@ async function writerRoleData(sdk: EvoSDK, repo: RepoRef, role: Role): Promise<R
  * re-anchor and rotate (`private-repos.md` §5.3, §5.5). The plain writers refuse it.
  */
 export class PrivateMembershipError extends Error {
-  constructor(action: 'add' | 'remove') {
-    super(
-      `members of a private repo can only be ${action === 'add' ? 'added' : 'removed'} through the private-repo flow (it ${action === 'add' ? 'hands them the key' : 'rotates the key'}); add your encryption key to this browser to manage members`,
-    )
+  constructor(action: 'add' | 'remove' | 'change') {
+    const [done, why] = action === 'add' ? ['added', 'it hands them the key'] : action === 'remove' ? ['removed', 'it rotates the key'] : ['given another role', 'it may rotate the key']
+    super(`members of a private repo can only be ${done} through the private-repo flow (${why}); add your encryption key to this browser to manage members`)
     this.name = 'PrivateMembershipError'
   }
 }
@@ -1537,9 +1536,10 @@ export class MembersKeyMembershipError extends Error {
 export { hasMembersKey }
 
 /**
- * The key-aware context of a membership change of public `repo` (stream 1F), or null when it has
- * no members key (a bare document write, as always). With a key and no unlocked encryption key
- * (`ops`), refused before anything is written ({@link MembersKeyMembershipError}).
+ * The key-aware context of a membership change of `repo` (stream 1F), or null when it has no
+ * members key (a bare document write, as always; a private repo always has one). With a key and no
+ * unlocked encryption key (`ops`), refused before anything is written
+ * ({@link MembersKeyMembershipError}, or {@link PrivateMembershipError}).
  */
 async function membersKeyContext(
   sdk: EvoSDK,
@@ -1548,8 +1548,8 @@ async function membersKeyContext(
   ops: EncryptionOps | null | undefined,
   environmentsPlanned = false,
 ): Promise<{ readonly c: import('./private-members').PrivateWriteContext; readonly flows: typeof import('./private-members') } | null> {
-  if (repo.visibility !== 'public' || !(await hasMembersKey(sdk, repo))) return null
-  if (ops === null || ops === undefined) throw new MembersKeyMembershipError()
+  if (!(await hasMembersKey(sdk, repo))) return null
+  if (ops === null || ops === undefined) throw repo.visibility === 'private' ? new PrivateMembershipError('change') : new MembersKeyMembershipError()
   // Loaded on use: `private-members.ts` imports this module.
   const flows = await import('./private-members')
   return { c: { sdk, auth, repo, network: auth.network, ops, environmentsPlanned }, flows }
@@ -1643,11 +1643,37 @@ export interface ConsentRow {
 /** {@link readConsents} with each consent's `$createdAt` (0 when a node leaves it out). */
 export async function readConsentRows(sdk: EvoSDK, repo: RepoRef): Promise<ConsentRow[]> {
   const docs = await queryAllDocuments(sdk, repoSource(repo).repoQuery(DOC.consent, { orderBy: [['$ownerId', 'asc']] }))
-  return docs.flatMap((d) => {
-    const identity = d['$ownerId']
-    const at = d['$createdAt']
-    return typeof identity === 'string' ? [{ identity, createdAt: typeof at === 'number' && Number.isFinite(at) ? at : 0 }] : []
+  return docs.flatMap(consentRow)
+}
+
+function consentRow(d: PlainDocument): ConsentRow[] {
+  const identity = d['$ownerId']
+  const at = d['$createdAt']
+  return typeof identity === 'string' ? [{ identity, createdAt: typeof at === 'number' && Number.isFinite(at) ? at : 0 }] : []
+}
+
+/** Rows one query returns at most. */
+const CONSENTS_PAGE = 100
+
+/**
+ * {@link readConsentRows} of several repos of one forge by one query, by repo id; null when they
+ * don't fit in its page (each repo is then read on its own).
+ */
+export async function readConsentRowsOfRepos(sdk: EvoSDK, forge: ForgeIds, repoIds: readonly string[]): Promise<Map<string, ConsentRow[]> | null> {
+  const { documents } = await queryDocumentsWithProof(sdk, {
+    dataContractId: forge.core,
+    documentTypeName: DOC.consent,
+    where: [['repoId', 'in', [...repoIds].sort()]],
+    orderBy: [
+      ['repoId', 'asc'],
+      ['$ownerId', 'asc'],
+    ],
+    limit: CONSENTS_PAGE,
   })
+  if (documents.length >= CONSENTS_PAGE) return null
+  const out = new Map<string, ConsentRow[]>(repoIds.map((id) => [id, []]))
+  for (const d of documents) out.get(asIdentifierString(d['repoId']))?.push(...consentRow(d))
+  return out
 }
 
 /**
@@ -1862,14 +1888,13 @@ export async function revokeMember(
 }
 
 /**
- * Change a public repo member's role `from` → `to` (RC2: a `writer` document is immutable, so a
+ * Change a member's role `from` → `to` (RC2: a `writer` document is immutable, so a
  * change is the owner deleting the membership and adding the new one; the member's `consent`
  * still stands). Everything that would refuse the add is checked before the delete: the role is
  * grantable here, the contract has it, their consent is present, and they hold no other document
- * of the new role's type. Refused on a private repo (there a removal rotates the key: remove and
- * add again through the private-repo flow).
+ * of the new role's type.
  *
- * A public repo with members-only content (stream 1F, with the owner's unlocked `ops`): a change
+ * A private repo, or a public one with members-only content (with the owner's unlocked `ops`): a change
  * between roles that hold the members key keeps it (`holdsMembersKey`; parity: `dg collab add`
  * `add_plan`); one to a role that does not rotates it away from them; a maintainer leaving that
  * role goes through the key-aware removal of it (their epochs are re-anchored, then the key
@@ -1888,7 +1913,6 @@ export async function changeMemberRole(
   /** The caller planned and makes the environment saves this change needs. */
   environmentsPlanned = false,
 ): Promise<MembershipResult> {
-  if (repo.visibility === 'private') throw new PrivateMembershipError('remove')
   await refuseMemberChangeWithEnvironments(sdk, repo, environmentsPlanned)
   const keyed = await membersKeyContext(sdk, auth, repo, ops, environmentsPlanned)
   if (auth.identityId !== repo.ownerId) throw new Error('only the repo owner can change roles')
@@ -1909,6 +1933,11 @@ export async function changeMemberRole(
   const current = await findMembership(sdk, repo, from, memberId)
   if (current === null || current.role !== from) {
     throw new Error(`they are no longer a ${from} here (their role changed meanwhile); reload the members and try again`)
+  }
+  // As the add refuses them: in a private repo a role without the key reads nothing.
+  if (keyed !== null && !holdsMembersKey(from) && holdsMembersKey(to)) {
+    if (repo.visibility === 'private') await keyed.flows.requireEncryptionKey(sdk, repo, memberId)
+    await keyed.flows.precheckAdd(keyed.c, memberId, to)
   }
   if (keyed !== null && (from === 'maintainer' || to === 'maintainer')) {
     const base = intent ?? `members:role:${memberId}:${from}:${to}`
@@ -1948,24 +1977,24 @@ export async function changeMemberRole(
     granted = await grantMembershipDoc(sdk, auth, repo, memberId, to, intent)
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e)
-    // A public repo with members-only content: they are no member now, yet hold its current key.
+    // They are no member now, yet hold its current key.
     // It is rotated away from them at once; never left with them silently.
     if (keyed !== null && holdsMembersKey(from)) {
+      const key = repo.visibility === 'private' ? "the repo's key" : 'the members-only key'
       const rotated = await keyed.flows
         .rotateRepoKey(keyed.c, [memberId], `${intent ?? `members:role:${memberId}`}:rotate-after-failed-add`)
-        .then(() => 'the members-only key was changed so they cannot read what is posted next')
-        .catch((r: unknown) => `a key rotation is pending: they still hold the members-only key until a maintainer runs Repair (${r instanceof Error ? r.message : String(r)})`)
-      throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); ${rotated}. Add them again as ${to}`)
+        .then(() => `${key} was changed so they cannot read what is posted next`)
+        .catch((r: unknown) => `a key rotation is pending: they still hold ${key} until a maintainer runs Repair (${r instanceof Error ? r.message : String(r)})`)
+      throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); ${rotated}. Add them again as ${to} below; they don't need a new invite`)
     }
-    throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); add them again as ${to}`)
+    throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); add them again as ${to} below, they don't need a new invite`)
   }
   if (keyed !== null) {
     const base = intent ?? `members:role:${memberId}`
     const held = holdsMembersKey(from)
     const holdsNow = holdsMembersKey(to)
     // Between roles that hold the members key, they keep it; to one that does not (Bot), it
-    // rotates away from them; to one that does from one that did not, it is shared with them (the
-    // repair check's wrap). A new bot gets its key for members-only posts instead: from the
+    // rotates away from them; to one that does from one that did not, it is shared with them. A new bot gets its key for members-only posts instead: from the
     // rotation when it sees their Bot row, else from the missing-keys path (never a second letter).
     let sent = false
     if (held && !holdsNow) {
@@ -1973,7 +2002,7 @@ export async function changeMemberRole(
         if (s.kind === 'postKeys' && s.sent.sent.includes(memberId)) sent = true
       }, [{ identity: memberId, role: from }])
     }
-    if (!held && holdsNow) await keyed.flows.runRepair(keyed.c, `${base}:share`)
+    if (!held && holdsNow && !(await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`))) return { ...granted, keyShared: false }
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)
   }
   return granted
