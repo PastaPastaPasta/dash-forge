@@ -241,7 +241,7 @@ export function PrivateMembers({
 
   return (
     <div className="space-y-3" data-testid="private-members">
-      <div className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
+      <div className="rounded-lg border border-anvil-200 dark:border-anvil-800">
         {session.members.map((m) => {
           const rowKey = `${m.role}:${m.identity}`
           return (
