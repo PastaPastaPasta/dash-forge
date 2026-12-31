@@ -385,6 +385,7 @@ export function Invitations({
     [ready, network, identity ?? '', repo.repoId, memberKey, pending.map((c) => `${c.identity}:${c.createdAt}`).join(',')],
     { enabled: ready && sdk !== null && pending.length > 0 },
   )
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set())
   // Asked again after each read of the consents: a key share that could not be read is told apart then.
   const { reload: resettle } = settledBefore
   useEffect(() => {
@@ -396,10 +397,12 @@ export function Invitations({
     return change === undefined ? [] : [{ id: c.identity, change }]
   })
   const rest = pending.filter((c) => !unfinished.some((u) => u.id === c.identity))
-  const handled = rest.filter((c) => c.identity !== focus && settledBefore.data?.over.has(c.identity) === true)
+  // A notification's link shows them under Ready to add, until they are dismissed here.
+  const handled = rest.filter((c) => (c.identity !== focus || dismissed.has(c.identity)) && settledBefore.data?.over.has(c.identity) === true)
   const waiting = settledBefore.settled ? rest.filter((c) => !handled.includes(c)) : []
   const dismiss = async (id: string): Promise<void> => {
     if (identity === null) return
+    setDismissed((ids) => new Set(ids).add(id))
     await Promise.all([markInviteHandled(network, identity, repo.repoId, id), forgetRoleChange(network, identity, repo.repoId, id)])
     resettle()
   }

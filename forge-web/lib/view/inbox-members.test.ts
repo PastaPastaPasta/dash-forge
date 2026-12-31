@@ -89,6 +89,12 @@ describe('accessAnswered', () => {
     expect(await ask(member({ at: NOW + 1_000 + NODE_LAG_MS }))).toBe(false)
   })
 
+  it('looks for another role when the repo cap may have left out a membership', async () => {
+    chain.mine = ['R']
+    chain.mineAt = NOW + 1_000
+    expect(await ask(subs({ droppedRepos: 1 }))).toBe(true)
+  })
+
   it('asks for a refresh when I was added, until the subscriptions hold the repo', async () => {
     await awaitAccess('testnet', 'ME', 'NEW', NOW - 10)
     expect(await ask(subs())).toBe(false)

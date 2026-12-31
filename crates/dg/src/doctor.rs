@@ -729,9 +729,14 @@ fn check_config_dir() -> Check {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     match mode_of(&dir) {
-        None => Check::ok(
+        None if matches!(dir.try_exists(), Ok(false)) => Check::ok(
             "config dir",
             format!("{}, made when you sign in", dir.display()),
+        ),
+        None => Check::warn(
+            "config dir",
+            format!("{} cannot be read", dir.display()),
+            format!("check who can open {}", dir.display()),
         ),
         Some(m) if m & 0o077 != 0 => Check::warn(
             "config dir",

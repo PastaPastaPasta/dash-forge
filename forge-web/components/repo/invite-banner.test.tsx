@@ -410,6 +410,11 @@ describe("the owner's pending invitations while Settings is open", () => {
     await flush()
     expect(lists(INVITEE)).toBe(true)
     expect(q('handled-invites')).toBeNull()
+    const row = host.querySelector(`[data-testid="pending-invites"] [data-identity="${INVITEE}"]`)
+    await act(async () => [...row!.querySelectorAll('button')].find((b) => b.textContent?.includes('Dismiss'))!.click())
+    await flush()
+    expect(lists(INVITEE)).toBe(false)
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
   })
 
   it('offers to finish a role change that stopped midway, or to leave them removed', async () => {

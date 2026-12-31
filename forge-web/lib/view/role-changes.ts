@@ -83,7 +83,15 @@ export async function withRoleChange<T>(
 
 /** `identity` was removed or dismissed on purpose, or added back: nothing is left to finish. */
 export function forgetRoleChange(network: Network, me: string, repoId: string, identity: string): Promise<void> {
-  return update(network, me, (all) => void delete all[changeKey(repoId, identity)])
+  return forget(network, me, repoId, identity)
+}
+
+/** Let the note go, unless it is no longer the one of `at`: another tab began a change since. */
+function forget(network: Network, me: string, repoId: string, identity: string, at?: number): Promise<void> {
+  const key = changeKey(repoId, identity)
+  return update(network, me, (all) => {
+    if (at === undefined || all[key]?.at === at) delete all[key]
+  })
 }
 
 /**
@@ -97,7 +105,8 @@ export async function unfinishedRoleChanges(
   members: readonly Pick<Membership, 'identity' | 'createdAt'>[],
   now = Date.now(),
 ): Promise<ReadonlyMap<string, RoleChange>> {
-  const all = (await idbGet<RoleChanges>('inbox', storeKey(network, me)).catch(() => undefined)) ?? {}
+  const saved = idbGet<RoleChanges>('inbox', storeKey(network, me)).catch(() => undefined)
+  const all = (await Promise.race([saved, sleep(STORAGE_WAIT_MS)])) ?? {}
   const held = new Set((await locks()?.query().catch(() => undefined))?.held?.map((l) => l.name))
   const out = new Map<string, RoleChange>()
   for (const [key, change] of Object.entries(all)) {
@@ -107,7 +116,7 @@ export async function unfinishedRoleChanges(
     if (running.has(run) || held.has(run)) continue
     const member = members.find((m) => m.identity === identity)
     if (member === undefined) out.set(identity, change)
-    else if (member.createdAt >= change.at || now - change.at > STARTED_MS) await forgetRoleChange(network, me, repoId, identity)
+    else if (member.createdAt >= change.at || now - change.at > STARTED_MS) await forget(network, me, repoId, identity, change.at)
   }
   return out
 }

@@ -46,11 +46,6 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
             members,
             to,
         } => {
-            let ask_body = body.is_empty() && body_file.is_none();
-            let body = match body_file {
-                Some(path) => read_body_file(path)?,
-                None => body.clone(),
-            };
             if title.is_none() && !ctx.interactive() {
                 return Err(forge_core::user_error::UserError::new(
                     forge_core::user_error::codes::USAGE,
@@ -59,6 +54,11 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
                 .fix("name the issue: `dg issue create --title \"…\" --body \"…\"`")
                 .into());
             }
+            let ask_body = body.is_empty() && body_file.is_none();
+            let body = match body_file {
+                Some(path) => read_body_file(path)?,
+                None => body.clone(),
+            };
             let ask = crate::audience::Ask {
                 members: *members,
                 public: false,

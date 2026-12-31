@@ -86,7 +86,8 @@ function roleGivenSince(subs: Subscriptions, me: string, mine: readonly { readon
 export async function accessAnswered(sdk: EvoSDK, network: Network, forge: ForgeIds, me: string, subs: Subscriptions | undefined, now = Date.now()): Promise<boolean> {
   const key = awaitingKey(network, me)
   const awaiting = await idbGet<Awaiting>('inbox', key)
-  const member = subs?.repos.some((r) => ROLE_REASONS.has(r.reason)) === true
+  // A repo the cap left out may be one I belong to.
+  const member = subs?.repos.some((r) => ROLE_REASONS.has(r.reason)) === true || (subs?.droppedRepos ?? 0) > 0
   if (awaiting === undefined && !member) return false
   const known = new Set([...(subs?.repos ?? []).filter((r) => r.reason !== 'watched' && r.reason !== 'starred').map((r) => r.repo.id), ...(subs?.grants ?? []).map((g) => g.repo.id)])
   const over = Object.entries(awaiting ?? {}).filter(([id, at]) => (known.has(id) && (subs?.at ?? 0) > at) || at < now - BACKFILL_MS)

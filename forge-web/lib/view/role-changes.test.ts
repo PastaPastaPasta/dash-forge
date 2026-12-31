@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { resetMemoryStores } from '../idb'
+import { idbUpdate, resetMemoryStores } from '../idb'
 import { clearInbox, loadItems, loadSubs } from './inbox'
 import { STARTED_MS, forgetRoleChange, unfinishedRoleChanges, withRoleChange } from './role-changes'
 
@@ -45,6 +45,15 @@ describe('a role change', () => {
     await stopped()
     await left([{ identity: 'X', createdAt: 1 }], Date.now() + STARTED_MS + 1)
     expect(await left()).toEqual([])
+  })
+
+  it('keeps a change begun while an older one is let go', async () => {
+    await stopped()
+    const [change] = (await unfinishedRoleChanges(NET, 'ME', 'R', [])).values()
+    const checking = left([{ identity: 'X', createdAt: change!.at }])
+    await idbUpdate('inbox', `${NET}:ME:roleChanges`, () => [[`${NET}:ME:roleChanges`, { 'R:X': { from: 'writer', to: 'triage', at: change!.at + 1 } }]])
+    await checking
+    expect(await left()).toEqual([['X', 'writer', 'triage']])
   })
 
   it('goes when they are dismissed, and on sign-out; the inbox beside it is unaffected', async () => {

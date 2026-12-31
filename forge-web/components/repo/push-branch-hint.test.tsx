@@ -115,6 +115,7 @@ describe('PushBranchHint', () => {
 
   it('names the command that opens the pull request, in the parent, once a push can be made', () => {
     expect(prCreateCommand(OWNER, 'a b')).toMatch(new RegExp(`^dg pr create '${OWNER}/a b' --head my-fix --network `))
+    expect(prCreateCommand(OWNER, 'r', 'release/1')).toMatch(/ --head my-fix --base release\/1 --network /)
   })
 
   it('renders nothing until it knows', () => {

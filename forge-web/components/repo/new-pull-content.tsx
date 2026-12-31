@@ -539,7 +539,7 @@ export function NewPullContent({ home, addr }: { home: RepoHome; addr: RepoAddre
           Need to push a branch first?
         </summary>
         <div className="mt-2">
-          <PushBranchHint repo={repo} forkDefaults={{ defaultBranch: home.defaultBranch, description: home.description }} forks={forks.error !== null ? 'failed' : forks.data === null ? null : ownForks.map((f) => f.fork)} />
+          <PushBranchHint repo={repo} {...(noBase ? {} : { base: branchName(base) })} forkDefaults={{ defaultBranch: home.defaultBranch, description: home.description }} forks={forks.error !== null ? 'failed' : forks.data === null ? null : ownForks.map((f) => f.fork)} />
         </div>
       </details>
 

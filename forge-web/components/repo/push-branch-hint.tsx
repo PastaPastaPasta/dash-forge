@@ -24,8 +24,8 @@ export function pushCommand(owner: string, name: string): string {
 }
 
 /** `dg pr create owner/name --head my-fix …`: open the pull request from the terminal; dg finds the branch in the viewer's fork. */
-export function prCreateCommand(owner: string, name: string): string {
-  return `dg pr create ${shellWord(`${owner}/${name}`)} --head my-fix ${dgNetworkFlags()}`
+export function prCreateCommand(owner: string, name: string, base?: string): string {
+  return `dg pr create ${shellWord(`${owner}/${name}`)} --head my-fix ${base === undefined ? '' : `--base ${shellWord(base)} `}${dgNetworkFlags()}`
 }
 
 /** Where the viewer can push, from what is known about them so far. */
@@ -98,8 +98,11 @@ export function PushBranchHint({
   repo,
   forkDefaults,
   forks,
+  base,
 }: {
   readonly repo: RepoRef
+  /** The branch picked under Base; dg's own choice is the default branch. */
+  readonly base?: string
   /** What a fork made here takes from `repo` ({@link ForkButton}). */
   readonly forkDefaults: ForkDefaults
   /** The viewer's forks of `repo`: null while read, `failed` when they could not be. */
@@ -124,7 +127,7 @@ export function PushBranchHint({
       {commands.length > 0 ? (
         <>
           <p className="mb-1.5 mt-2">Or open the pull request from the terminal too:</p>
-          <CopyRow text={prCreateCommand(repo.ownerId, repo.name)} label="Copy the pull request command" />
+          <CopyRow text={prCreateCommand(repo.ownerId, repo.name, base === forkDefaults.defaultBranch ? undefined : base)} label="Copy the pull request command" />
         </>
       ) : null}
       {fork ? (

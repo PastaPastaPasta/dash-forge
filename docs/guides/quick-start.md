@@ -62,7 +62,7 @@ dg --version
 dg doctor
 ```
 
-`dg doctor` checks the toolchain, your identity, the network, the contracts, your storage profiles and your git config. On a fresh install it warns (`!`) that no identity is configured, and exits 0: nothing is broken. Signing in, in the next step, fixes that. `dg` on its own lists the first steps.
+`dg doctor` checks the toolchain, your identity, the network, the contracts, your storage profiles and your git config. On a fresh install it warns (`!`) that no identity is configured, and exits 0: nothing is broken. Signing in, in the next step, fixes that. `dg` on its own lists the first steps (in v0.3.2, all the commands).
 
 ---
 
