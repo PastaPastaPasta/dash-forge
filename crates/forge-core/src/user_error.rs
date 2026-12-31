@@ -1808,7 +1808,7 @@ fn not_a_writer(ctx: &ErrorContext<'_>, why: &str) -> UserError {
     )
     .cause(format!("Platform refused the write at consensus ({why})"))
     .fix(join_fix(&repo, "<your identity id>", "writer"))
-    .fix(fork_fix(&repo))
+    .fix(format!("if it is public, {}", fork_fix(&repo)))
 }
 
 /// E702: no forge-v2 on `network`. The fix names a network that has it, in the form the

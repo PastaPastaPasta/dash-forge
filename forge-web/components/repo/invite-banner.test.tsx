@@ -156,6 +156,12 @@ describe('the invite link, signed out (QW2-012)', () => {
     await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
     expect(useUiStore.getState().loginOpen).toBe(true)
     expect(useUiStore.getState().loginIntent?.action).toBe('accept this invitation')
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBeUndefined()
+    // a private repo's sheet keeps the encryption key by default, as the button it replaces did
+    act(() => root.render(<InviteBanner repo={{ ...repo, visibility: 'private' }} />))
+    await flush()
+    await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBe(true)
     act(() => useUiStore.getState().closeLogin())
   })
 
@@ -424,6 +430,20 @@ describe("the owner's pending invitations while Settings is open", () => {
     expect(picked).toEqual([[INVITEE, 'triage']])
     await act(async () => (q('leave-removed') as HTMLButtonElement).click())
     await flush()
+    expect(q('unfinished-role-changes')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
+  it('lets a finished role change go, so a later removal elsewhere reads as one', async () => {
+    consentLists = [[INVITEE]]
+    await withRoleChange('devnet', ME, 'R', INVITEE, 'reader', 'triage', async (removing) => {
+      await removing()
+      throw new Error('the tab closed')
+    }).catch(() => undefined)
+    // added back, with nobody else waiting
+    await renderInvitations([INVITEE])
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await renderInvitations([])
     expect(q('unfinished-role-changes')).toBeNull()
     expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
   })

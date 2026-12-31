@@ -2975,7 +2975,12 @@ fn exit_on_parse_error(e: &clap::Error) -> ! {
         }
     }
     if infer::is_missing_argument(e) {
-        let missing = named(clap::error::ContextKind::InvalidArg);
+        let mut missing = named(clap::error::ContextKind::InvalidArg);
+        if infer::number_for_repo(&args) {
+            for m in missing.iter_mut().filter(|m| *m == "<NUMBER>") {
+                *m = "<REPO>".to_string();
+            }
+        }
         if let Some(m) = missing_arguments(
             &missing,
             &infer::command_path(&args),
@@ -3479,6 +3484,12 @@ mod tests {
             infer::command_tip(&["dg".into(), "zzz".into()], "zzz"),
             None
         );
+        let given = |line: &str| {
+            let args: Vec<std::ffi::OsString> = line.split(' ').map(Into::into).collect();
+            infer::number_for_repo(&args)
+        };
+        assert!(given("dg issue view 3"));
+        assert!(!given("dg issue view o/r") && !given("dg issue view"));
     }
 
     /// QW3-069: a non-number where an issue or PR number goes says so.

@@ -25,6 +25,7 @@ use crate::context::Ctx;
 use crate::fmt::{cost_json, cost_line, REPO_CREATE_ESTIMATE_CREDITS};
 use crate::git;
 use crate::publish::Report;
+use crate::storage_wizard::shell_word;
 
 pub use crate::publish::init;
 use crate::{RepoBackendCommand, RepoCommand};
@@ -188,11 +189,7 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
             ctx.network().git_config_command("")
         ))
     })?;
-    let first_branch = if crate::git::git_ok(dest, &["rev-parse", "--verify", "-q", "HEAD"]) {
-        None
-    } else {
-        Some(start_on_default_branch(ctx, repo, dest).await)
-    };
+    let first_branch = empty_clone_branch(ctx, repo, dest).await;
     let (shown, network) = (dest.display(), ctx.network_label());
     ctx.emit(
         json!({
@@ -222,10 +219,23 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
 /// The last line of a clone: where to go, and for an empty repository how to fill it.
 fn clone_next(dir: &str, first_branch: Option<&str>) -> String {
     match first_branch {
-        None => format!("next: cd {dir}"),
+        None => format!("next: cd {}", shell_word(dir)),
         Some(branch) => format!(
-            "next: cd {dir}, commit something, then `git push -u origin {branch}` (the repository is empty)"
+            "next: cd {}, commit something, then `git push -u origin {}` (no commits here yet)",
+            shell_word(dir),
+            shell_word(branch)
         ),
+    }
+}
+
+/// The branch to start on in the clone at `dest` when nothing was cloned (a repository with only
+/// tags is not empty); `None` when something was.
+async fn empty_clone_branch(ctx: &Ctx, repo: &str, dest: &Path) -> Option<String> {
+    let refs = crate::git::git(dest, &["for-each-ref", "--count=1"], &[]).ok()?;
+    if refs.is_empty() {
+        Some(start_on_default_branch(ctx, repo, dest).await)
+    } else {
+        None
     }
 }
 
@@ -639,6 +649,7 @@ fn report_fork(
     let remote = in_clone
         .then(|| add_fork_remote(Path::new("."), &fork.remote_url()))
         .flatten();
+    body["gitRemote"] = json!(remote);
     ctx.emit(
         body,
         || {
@@ -1484,6 +1495,12 @@ mod tests {
         assert_eq!(clone_next("r", None), "next: cd r");
         let empty = clone_next("r", Some("main"));
         assert!(empty.contains("`git push -u origin main`"), "{empty}");
+        // the owner chose the name: it never becomes a command of its own
+        let odd = clone_next("my dir", Some("main;id"));
+        assert!(
+            odd.contains("cd 'my dir',") && odd.contains("origin 'main;id'`"),
+            "{odd}"
+        );
     }
 
     /// A fork made in its parent's clone becomes the remote `fork` there, unless the name is taken.

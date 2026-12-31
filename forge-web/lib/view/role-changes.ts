@@ -31,17 +31,18 @@ export const MAX_ROLE_CHANGES = 100
 const storeKey = (network: Network, me: string): string => `${network}:${me}:roleChanges`
 const changeKey = (repoId: string, identity: string): string => `${repoId}:${identity}`
 
-/** How long a change waits for its note: storage that does not answer must not hold it up. */
-const NOTE_WAIT_MS = 2_000
+/** How long a change waits for storage, which must not hold it up when it does not answer. */
+const STORAGE_WAIT_MS = 2_000
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** The changes this tab is making now. */
+/** The changes this tab is making now; other tabs know them by a lock, which goes with the tab. */
 const running = new Set<string>()
+const locks = (): LockManager | undefined => (typeof navigator === 'undefined' ? undefined : navigator.locks)
 const runKey = (network: Network, me: string, repoId: string, identity: string): string => `${network}:${me}:${changeKey(repoId, identity)}`
 
 async function update(network: Network, me: string, edit: (all: Record<string, RoleChange>) => void): Promise<void> {
   const key = storeKey(network, me)
-  await idbUpdate<RoleChanges>('inbox', key, (current) => {
+  const saved = idbUpdate<RoleChanges>('inbox', key, (current) => {
     const all = { ...(current ?? {}) }
     edit(all)
     const left = Object.entries(all)
@@ -49,6 +50,7 @@ async function update(network: Network, me: string, edit: (all: Record<string, R
       .slice(0, MAX_ROLE_CHANGES)
     return [[key, left.length === 0 ? undefined : Object.fromEntries(left)]]
   }).catch(() => undefined)
+  await Promise.race([saved, sleep(STORAGE_WAIT_MS)])
 }
 
 /**
@@ -65,12 +67,15 @@ export async function withRoleChange<T>(
   change: (removing: () => Promise<void>) => Promise<T>,
 ): Promise<T> {
   const run = runKey(network, me, repoId, identity)
-  running.add(run)
-  try {
-    const note = (): Promise<void> => update(network, me, (all) => void (all[changeKey(repoId, identity)] = { from, to, at: Date.now() }))
-    const result = await change(() => Promise.race([note(), sleep(NOTE_WAIT_MS)]))
+  const make = async (): Promise<T> => {
+    const result = await change(() => update(network, me, (all) => void (all[changeKey(repoId, identity)] = { from, to, at: Date.now() })))
     await forgetRoleChange(network, me, repoId, identity)
     return result
+  }
+  running.add(run)
+  try {
+    const manager = locks()
+    return await (manager === undefined ? make() : manager.request(run, { ifAvailable: true }, make))
   } finally {
     running.delete(run)
   }
@@ -83,7 +88,7 @@ export function forgetRoleChange(network: Network, me: string, repoId: string, i
 
 /**
  * The changes of `repoId` left unfinished, by identity: of those who are not in `members`, and not
- * being made by this tab. The ones `members` shows finished, or never begun, are let go.
+ * being made now. The ones `members` shows finished, or never begun, are let go.
  */
 export async function unfinishedRoleChanges(
   network: Network,
@@ -93,11 +98,13 @@ export async function unfinishedRoleChanges(
   now = Date.now(),
 ): Promise<ReadonlyMap<string, RoleChange>> {
   const all = (await idbGet<RoleChanges>('inbox', storeKey(network, me)).catch(() => undefined)) ?? {}
+  const held = new Set((await locks()?.query().catch(() => undefined))?.held?.map((l) => l.name))
   const out = new Map<string, RoleChange>()
   for (const [key, change] of Object.entries(all)) {
     if (!key.startsWith(`${repoId}:`)) continue
     const identity = key.slice(repoId.length + 1)
-    if (running.has(runKey(network, me, repoId, identity))) continue
+    const run = runKey(network, me, repoId, identity)
+    if (running.has(run) || held.has(run)) continue
     const member = members.find((m) => m.identity === identity)
     if (member === undefined) out.set(identity, change)
     else if (member.createdAt >= change.at || now - change.at > STARTED_MS) await forgetRoleChange(network, me, repoId, identity)

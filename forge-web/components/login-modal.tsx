@@ -140,13 +140,18 @@ export function LoginModal(): JSX.Element {
       {intent && view !== 'welcome' ? (
         <p data-testid="signin-intent" className="mb-3 rounded-md bg-anvil-100 px-3 py-2 text-dense text-anvil-700 dark:bg-anvil-800 dark:text-anvil-200">
           {intent.about ? <span className="mb-1 block" data-testid="signin-intent-about">{intent.about}</span> : null}
-          {intent.privateRepo
-            ? ACTIVE_NETWORK.network === 'mainnet'
-              ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings. Reading private repos you belong to is free.'
-              : 'Under Other ways to sign in, use your identity file or dg with your encryption key. Reading private repos you belong to is free.'
-            : intent.credits !== undefined
-              ? <>Once you&apos;re signed in, this costs at most about {creditsAsDash(intent.credits)} DASH<FiatNote dash={creditsToDash(intent.credits)} kind="bound" />, paid from your identity&apos;s balance (often less: the exact price shows before you confirm).{isTestNetwork() ? <> On {networkName()} that is free test DASH.</> : null}</>
-              : "Once you're signed in, you see what it costs and confirm before anything is signed."}
+          {intent.privateRepo ? (
+            <span className="block">
+              {ACTIVE_NETWORK.network === 'mainnet'
+                ? 'Made your identity in DashPay? Sign in with your wallet and protect this browser. If your identity has its own Forge encryption key, import it in Settings. Reading private repos you belong to is free.'
+                : 'Under Other ways to sign in, use your identity file or dg with your encryption key. Reading private repos you belong to is free.'}
+            </span>
+          ) : null}
+          {intent.credits !== undefined ? (
+            <>Once you&apos;re signed in, this costs at most about {creditsAsDash(intent.credits)} DASH<FiatNote dash={creditsToDash(intent.credits)} kind="bound" />, paid from your identity&apos;s balance (often less: the exact price shows before you confirm).{isTestNetwork() ? <> On {networkName()} that is free test DASH.</> : null}</>
+          ) : intent.privateRepo ? null : (
+            "Once you're signed in, you see what it costs and confirm before anything is signed."
+          )}
         </p>
       ) : null}
       {vaultsError && (view === null || view === 'choose' || view === 'unlock') ? (

@@ -33,6 +33,13 @@
     "remoteUrl": {
       "type": "string"
     },
+    "gitRemote": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The remote the fork has in the clone it was made in; null outside a clone of the parent."
+    },
     "manifestsWritten": {
       "type": "integer"
     },

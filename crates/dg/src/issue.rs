@@ -46,35 +46,25 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
             members,
             to,
         } => {
-            let mut body = match body_file {
+            let ask_body = body.is_empty() && body_file.is_none();
+            let body = match body_file {
                 Some(path) => read_body_file(path)?,
                 None => body.clone(),
             };
-            let title = match title {
-                Some(t) => t.clone(),
-                None if ctx.interactive() => {
-                    let ask_body = body.is_empty() && body_file.is_none();
-                    let (title, typed) = ask_text(&mut crate::prompt::TtyPrompter, ask_body)?;
-                    if ask_body {
-                        body = typed;
-                    }
-                    title
-                }
-                None => {
-                    return Err(forge_core::user_error::UserError::new(
-                        forge_core::user_error::codes::USAGE,
-                        "missing --title <TITLE>",
-                    )
-                    .fix("name the issue: `dg issue create --title \"…\" --body \"…\"`")
-                    .into())
-                }
-            };
+            if title.is_none() && !ctx.interactive() {
+                return Err(forge_core::user_error::UserError::new(
+                    forge_core::user_error::codes::USAGE,
+                    "missing --title <TITLE>",
+                )
+                .fix("name the issue: `dg issue create --title \"…\" --body \"…\"`")
+                .into());
+            }
             let ask = crate::audience::Ask {
                 members: *members,
                 public: false,
                 to,
             };
-            create(ctx, repo, &title, &body, ask).await
+            create(ctx, repo, title.as_deref(), body, ask_body, ask).await
         }
         IssueCommand::Edit {
             repo,
@@ -1270,15 +1260,25 @@ fn ask_text(p: &mut dyn crate::prompt::Prompter, body: bool) -> Result<(String, 
     Ok((title, body))
 }
 
+/// Open an issue, asking for its title (and with `ask_body` its text) when `title` is none, once
+/// it is known that one can be opened.
 async fn create(
     ctx: &Ctx,
     repo: &str,
-    title: &str,
-    body: &str,
+    title: Option<&str>,
+    body: String,
+    ask_body: bool,
     ask: crate::audience::Ask<'_>,
 ) -> Result<()> {
     let s = Session::open_for_write(ctx, repo, "issue not created").await?;
     s.refuse_if_banned("issue not created").await?;
+    let (title, body) = if let Some(t) = title {
+        (t.to_string(), body)
+    } else {
+        let (title, typed) = ask_text(&mut crate::prompt::TtyPrompter, ask_body)?;
+        (title, if ask_body { typed } else { body })
+    };
+    let (title, body) = (title.as_str(), body.as_str());
     // One `Collab` for the command: the audience it asks for applies to every write it makes.
     let collab = s.collab();
     let crate::audience::Requested { audience, to } =

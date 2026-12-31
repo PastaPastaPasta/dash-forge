@@ -267,6 +267,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     if (action.kind === 'change') {
       setChanging(null)
     } else if (action.kind === 'grant') {
+      if (identity !== null) void forgetRoleChange(network, identity, repo.repoId, action.member)
       setAwaiting(null)
       setMemberId('')
     }

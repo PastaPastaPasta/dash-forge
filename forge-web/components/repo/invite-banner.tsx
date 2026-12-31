@@ -210,7 +210,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
             variant="primary"
             className="mt-2"
             data-testid="invite-sign-in"
-            onClick={() => openLogin(undefined, { action: 'accept this invitation', credits: previewCreate('consent').credits })}
+            onClick={() => openLogin(undefined, { action: 'accept this invitation', credits: previewCreate('consent').credits, ...(repo.visibility === 'private' ? { privateRepo: true } : {}) })}
           >
             {locked ? 'Unlock to accept' : 'Sign in to accept'}
           </Button>
@@ -368,6 +368,10 @@ export function Invitations({
   useEffect(() => {
     if (identity !== null && joined.length > 0) void markConsentsHandled(network, identity, repo.repoId, joined)
   }, [network, identity, repo.repoId, joinedKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A role change noted here is let go once the members show it finished.
+  useEffect(() => {
+    if (identity !== null && members !== null) void unfinishedRoleChanges(network, identity, repo.repoId, members)
+  }, [network, identity, repo.repoId, memberKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const settledBefore = useAsync(
     async () => {
       const marks = identity === null ? {} : await loadInviteMarks(network, identity)

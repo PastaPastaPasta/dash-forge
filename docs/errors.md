@@ -6,7 +6,7 @@ Every error `dg` and `git-remote-dash` print carries a stable code:
 error: push rejected: you are not a writer of alice/project            [E601]
   cause: Platform refused the write at consensus (40120: no writer/maintainer document for your identity)
   fix:   not a member yet? run `dg collab accept alice/project` first (your consent, as the web's Accept; the add is refused without it), then ask the owner to run `dg collab add alice/project <your identity id> --role writer`
-  or:    propose the change from a copy of your own: `dg repo fork alice/project`, `git push dash://<you>/<name> <branch>` (the fork prints its address), then `dg pr create alice/project`
+  or:    if it is public, propose the change from a copy of your own: `dg repo fork alice/project`, `git push dash://<you>/<name> <branch>` (the fork prints its address), then `dg pr create alice/project`
   more:  https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e601
 ```
 

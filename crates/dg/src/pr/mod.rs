@@ -436,7 +436,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
     };
     require_base_branch(handle, &base, &target_refs, "pull request not created")?;
     if source.id() == handle.id() && head_ref == base {
-        return Err(from_its_own_base(&head_ref, &s.repo.display()).into());
+        return Err(from_its_own_base(&head_ref, &s.repo).into());
     }
     let members_ref = |name: &str| {
         fold.as_deref()
@@ -862,19 +862,24 @@ struct PrHead {
 
 /// The refusal of a PR from a branch into itself (`dg pr create` on the default branch): it
 /// would change nothing, and cannot be deleted.
-fn from_its_own_base(head_ref: &str, repo: &str) -> UserError {
+fn from_its_own_base(head_ref: &str, repo: &Repo) -> UserError {
     let branch = safe(short_branch_name(head_ref));
-    UserError::new(
+    let public = repo.visibility == forge_core::rules::v2::Visibility::Public;
+    let mut e = UserError::new(
         codes::USAGE,
         format!("pull request not created: {branch} is the branch it would go into"),
     )
     .cause(format!(
-        "a pull request goes from one branch of {repo} (or of a fork) into another"
+        "a pull request goes from one branch of {}{} into another",
+        repo.display(),
+        if public { " (or of a fork)" } else { "" }
     ))
-    .fix("put your commits on a branch and push it: `git switch -c <branch>`, `git push -u origin <branch>`, then `dg pr create`")
-    .fix("not a writer there? run `dg repo fork` in this clone, and push the branch to `fork` instead of `origin`")
-    .fix("or name the branches: `--head <branch>`, `--base <branch>`")
-    .note("nothing was written")
+    .fix("put your commits on a branch and push it: `git switch -c <branch>`, `git push -u origin <branch>`, then `dg pr create`");
+    if public {
+        e = e.fix("not a writer there? run `dg repo fork` in this clone, and push the branch to `fork` instead of `origin`");
+    }
+    e.fix("or name the branches: `--head <branch>`, `--base <branch>`")
+        .note("nothing was written")
 }
 
 /// Refuse a PR base that is not a branch of `target` (never pushed, a typo, or deleted): a
@@ -5228,10 +5233,22 @@ pub(crate) mod tests {
     /// `dg pr create` on the default branch is refused with the way to a branch of its own.
     #[test]
     fn a_pull_request_into_its_own_branch_is_refused() {
-        let e = super::from_its_own_base("refs/heads/main", "o/r");
+        use forge_core::rules::v2::Visibility;
+        let repo = |visibility| forge_core::scope::RepoRef {
+            forge: forge_core::network::ForgeIds::test_forge(),
+            repo_id: "R".into(),
+            owner_id: "o".into(),
+            name: "r".into(),
+            visibility,
+        };
+        let e = super::from_its_own_base("refs/heads/main", &repo(Visibility::Public));
         assert_eq!((e.code, e.exit_code()), ("E201", 2));
         assert!(e.message.ends_with("main is the branch it would go into"));
         assert!(e.fix[0].contains("git switch -c <branch>"), "{:?}", e.fix);
+        assert!(e.fix[1].contains("dg repo fork"), "{:?}", e.fix);
+        // a private repository can't be forked
+        let e = super::from_its_own_base("refs/heads/main", &repo(Visibility::Private));
+        assert!(!e.render("", false).contains("fork"), "{e:?}");
     }
 
     use super::*;

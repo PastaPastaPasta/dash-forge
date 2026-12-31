@@ -2177,6 +2177,7 @@ impl Helper {
             })
             .map(|m| (m.ref_name.clone(), m.oid.clone()))
             .collect();
+        let public_moved = public_branches(&planned, &moved);
         if !dry_run && !members_moved.is_empty() {
             if let Some(kr) = fresh_keys.as_ref().or(view.keyring.as_ref()) {
                 self.letter_runner_bots(kr, &members_moved, progress).await;
@@ -2191,7 +2192,7 @@ impl Helper {
             self.report_done(progress, balance_before, est_credits)
                 .await;
             if first_branch {
-                self.note_unborn_default(progress, &moved).await;
+                self.note_unborn_default(progress, &public_moved).await;
             }
         }
         refused.extend(outcomes);
@@ -2319,14 +2320,13 @@ impl Helper {
 
     /// The first push of a repository went to another branch than its default one (`git init`
     /// starts on `master`, a repository on `main`): say so while it is easy to change.
-    async fn note_unborn_default(&self, progress: Progress, moved: &[crate::pr_sync::Moved]) {
+    async fn note_unborn_default(&self, progress: Progress, pushed: &[String]) {
         let conn = self.conn.as_ref().expect("connected");
         let Ok(Some(default)) = conn.service().read_default_branch(&conn.repo).await else {
             return;
         };
-        let pushed: Vec<&str> = moved.iter().map(|m| m.ref_name.as_str()).collect();
         if let Some(note) =
-            unborn_default_note(&default, &pushed, &conn.repo, self.remote.as_deref())
+            unborn_default_note(&default, pushed, &conn.repo, self.remote.as_deref())
         {
             progress.note(&note);
         }
@@ -2357,11 +2357,24 @@ impl Helper {
     }
 }
 
+/// The refs of `moved` that everyone can see: a members-only branch's name is told to no one.
+fn public_branches(planned: &[Planned], moved: &[crate::pr_sync::Moved]) -> Vec<String> {
+    moved
+        .iter()
+        .filter(|m| {
+            planned
+                .iter()
+                .any(|p| p.spec.dst == m.ref_name && !p.sealed())
+        })
+        .map(|m| m.ref_name.clone())
+        .collect()
+}
+
 /// The note of a first push whose branches (`pushed`, full names) leave the default branch
 /// without a commit; `None` when it got one, or no branch was pushed.
 fn unborn_default_note(
     default: &str,
-    pushed: &[&str],
+    pushed: &[String],
     repo: &forge_core::scope::RepoRef,
     remote: Option<&str>,
 ) -> Option<String> {
@@ -2374,6 +2387,8 @@ fn unborn_default_note(
         .filter(|r| !r.is_empty() && !r.contains("://"))
         .map_or_else(|| repo.remote_url(), str::to_string);
     let repo = repo.display();
+    let first = &crate::secret_scan::shell_word(first);
+    let default = &crate::secret_scan::shell_word(default);
     Some(format!(
         "you pushed {first}, but this repository's default branch is {default}, which has no commits yet: make {first} the default with `dg repo edit {repo} --default-branch {first}`, or push to {default} with `git push {to} {first}:{default}`"
     ))
@@ -7586,7 +7601,8 @@ mod tests {
             visibility: forge_core::rules::v2::Visibility::Public,
         };
         let of = |pushed: &[&str], remote| {
-            super::unborn_default_note("main", pushed, &repo, Some(remote))
+            let pushed: Vec<String> = pushed.iter().map(ToString::to_string).collect();
+            super::unborn_default_note("main", &pushed, &repo, Some(remote))
         };
         let note = of(&["refs/heads/master"], "origin").unwrap();
         assert!(
@@ -7594,6 +7610,32 @@ mod tests {
             "{note}"
         );
         assert!(note.contains("`git push origin master:main`"), "{note}");
+        // a members-only branch's name goes in no command that would publish it
+        let planned = |dst: &str, audience| Planned {
+            spec: PushSpec {
+                force: false,
+                src: dst.into(),
+                dst: dst.into(),
+            },
+            new_oid: Some("a".repeat(40)),
+            prev_oid: None,
+            settles: Vec::new(),
+            reject: None,
+            audience,
+        };
+        let plan = [
+            planned("refs/heads/sec/fix", super::Audience::Members),
+            planned("refs/heads/dev", super::Audience::Public),
+        ];
+        let moved: Vec<crate::pr_sync::Moved> = plan
+            .iter()
+            .map(|p| crate::pr_sync::Moved {
+                ref_name: p.spec.dst.clone(),
+                oid: "a".repeat(40),
+            })
+            .collect();
+        assert_eq!(super::public_branches(&plan, &moved), ["refs/heads/dev"]);
+        assert!(super::public_branches(&plan[..1], &moved[..1]).is_empty());
         // pushed to an address rather than a named remote
         let note = of(&["refs/heads/master"], "dash://o/r").unwrap();
         assert!(note.contains("`git push dash://o/r master:main`"), "{note}");
@@ -8665,6 +8707,9 @@ mod tests {
             !text.contains("40120") && !text.contains("consensus refused"),
             "{text}"
         );
+        assert!(text.contains("dg repo fork owner/repo"), "{text}");
+        let private = write_denied("owner/repo", "me", false).error;
+        assert!(!private.render("", false).contains("fork"), "{private:?}");
         assert!(text.lines().all(|l| l.starts_with("dash: ")), "{text}");
     }
 

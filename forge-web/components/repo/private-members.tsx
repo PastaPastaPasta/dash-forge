@@ -379,6 +379,7 @@ export function PrivateMembers({
               // what would refuse the add after a promotion's first saves, checked before any is made
               if (role === 'maintainer') await precheckAdd(context, trimmed, role)
             })
+            if (identity !== null) void forgetRoleChange(network, identity, repo.repoId, trimmed)
             if (role === 'maintainer') onMaintainer?.(trimmed, true)
             setMemberId('')
             setAwaiting(null)

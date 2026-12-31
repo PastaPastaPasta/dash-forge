@@ -20,7 +20,7 @@
     "gitConfig": {},
     "empty": {
       "type": "boolean",
-      "description": "Whether the repository has no commits yet; the clone is then on its default branch."
+      "description": "Whether nothing was cloned: no branch or tag you can read yet."
     }
   },
   "required": [
