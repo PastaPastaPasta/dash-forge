@@ -349,6 +349,28 @@ describe('a role change that stopped after the old role went', () => {
     expect(members.find((m) => m.identity === b58(BOB))?.role).toBe('triage')
   })
 
+  it('keeps the share they can open when they added a newer key since', async () => {
+    left(BOB)
+    newerKey.add(b58(BOB))
+    const wraps = (chain['repoKey'] ?? []).length
+    await expect(addPrivateMember(ctx, b58(BOB), 'triage', 'finish-bob')).resolves.toEqual({ shared: true })
+    expect((chain['repoKey'] ?? []).length).toBe(wraps)
+    expect((await aliceSession()).resolution.repair?.missingWraps).toEqual([])
+  })
+
+  it('needs Repair first when their share went to a key they no longer have', async () => {
+    left(BOB)
+    ;(chain['repoKey'] ?? []).find((d) => d['memberId'] === b58(BOB))!['recipientKeyId'] = 3
+    await expect(addPrivateMember(ctx, b58(BOB), 'triage', 'finish-bob')).rejects.toThrow(/run Repair/)
+    expect(members.some((m) => m.identity === b58(BOB))).toBe(false)
+  })
+
+  it('needs Repair first when a former maintainer had shared the key with someone else outside', async () => {
+    left(BOB)
+    wrap(BOB, id(0x25), 0, K0)
+    await expect(addPrivateMember(ctx, b58(BOB), 'triage', 'finish-bob')).rejects.toThrow(/run Repair/)
+  })
+
   it('still needs Repair first for anyone else, and for a bot, which holds no key', async () => {
     left(BOB)
     await expect(addPrivateMember(ctx, b58(id(0x25)), 'writer', 'add-dan')).rejects.toThrow(/no longer a member still has the current key; run Repair/)

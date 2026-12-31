@@ -244,7 +244,8 @@ export function PrivateMembers({
   }
 
   const locked = write.context === null
-  const cannotRead = session.resolution.writeEpoch === null
+  // An add under a key someone left with is let through or refused, with the reason, by its own check.
+  const cannotRead = session.resolution.writeEpoch === null && (current === null || !session.resolution.keys.has(current))
 
   return (
     <div className="space-y-3" data-testid="private-members">
