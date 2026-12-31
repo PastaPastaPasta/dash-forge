@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/PastaPastaPasta/dash-forge/master/docs/schemas/dg/auth-lock.schema.json",
+  "title": "dg auth lock --json",
+  "description": "The passphrase-protected key file is asked for again.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "locked"
+      ]
+    },
+    "wasUnlocked": {
+      "type": "boolean",
+      "description": "Whether a key file was still unlocked in this login session."
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "status",
+    "wasUnlocked"
+  ],
+  "additionalProperties": true
+}

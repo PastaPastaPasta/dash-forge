@@ -128,7 +128,7 @@ The prompt defaults to no, so pressing Enter alone declines: type `y`. The quote
 
 The identity file's master key signs one update that registers a limited key for this computer, and `dg` stores only that key, with your identity's encryption key beside it for private repositories (never the master key). Afterwards put the identity file somewhere offline. `dg` records the identity and the network as defaults, and `git push` reads the same stored key, so neither needs flags or `DASH_FORGE_KEY`. Where there is no OS keychain (a container, Linux without Secret Service), the key goes to a passphrase-sealed file instead; over SSH, set `DASH_FORGE_NO_KEYCHAIN=1` to get the same.
 
-With a sealed key file, each command that signs asks for the passphrase once:
+With a sealed key file, `dg` asks for the passphrase when it first needs the key. On Linux the file then stays unlocked in that login session for 15 minutes after its last use, so the next `dg` commands and `git push` don't ask again; `dg auth lock` locks it at once ([how it works](identity-and-keys.md#a-sealed-key-file-stays-unlocked-for-a-while)). On other systems, or where the kernel keyring is not available (some containers), each command that signs asks once:
 
 - `dg init` and the other `dg` commands that push ask once, then hand the unlocked key to the `git push` they run. The key goes through a private pipe, never an environment variable or the command line.
 - A plain `git push` asks on the terminal, once per push.
@@ -244,7 +244,7 @@ After `dg init`, pushing is plain git:
 git push
 ```
 
-With a passphrase-sealed key (no keychain), `git push` asks for the passphrase on the terminal ([§3](#3-sign-in)).
+With a passphrase-sealed key (no keychain), `git push` asks for the passphrase on the terminal, unless the file is still unlocked ([§3](#3-sign-in)).
 
 For an empty Forge repository, the web page gives you a command that adds a remote named `forge` using the repository ID, then pushes the current commit to the default branch. Your local branch name, `origin` and upstream stay unchanged.
 

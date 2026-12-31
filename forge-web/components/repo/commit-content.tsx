@@ -11,7 +11,7 @@
 
 import Link from 'next/link'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { GitCommit, ListChecks, Tag } from 'lucide-react'
+import { FolderOpen, GitCommit, ListChecks, Tag } from 'lucide-react'
 import type { BrowseReader } from '@/lib/browse'
 import { membersLane, readMembershipsCached, repoContractIds, repoKey, type RepoRef } from '@/lib/repo'
 import { readCheckRuns, summarizeChecks } from '@/lib/repo/checks'
@@ -32,6 +32,7 @@ import { SignatureBadge } from '@/components/repo/signature-badge'
 import { useCommitSignatures } from '@/hooks/use-commit-signatures'
 import { useCommitReachCheck } from '@/hooks/use-commit-reach'
 import { ReadErrorState } from '@/components/repo/resolved-tip'
+import { buttonClass } from '@/components/ui/button'
 import { Oid } from '@/components/ui/oid'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
@@ -134,9 +135,14 @@ function Body({ reader, retry, oid, addr, home, onMissing }: { reader: BrowseRea
       {/* `t`: the files at this commit (QW2-043). */}
       <GoToFileHotkey reader={reader} repo={repo} tip={{ oid: full, type: 'commit' }} addr={addr} refParam={full} />
       <div className="rounded-lg border border-anvil-200 bg-white p-4 dark:border-anvil-750 dark:bg-anvil-900">
-        <h1 className="text-prose font-semibold [overflow-wrap:anywhere]" data-testid="commit-subject">
-          {commitSubject(commit.message) ? <LinkifiedText text={commitSubject(commit.message)} links={links} imported={sourceUrl(links)} /> : '(no message)'}
-        </h1>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+          <h1 className="min-w-0 text-prose font-semibold [overflow-wrap:anywhere] sm:flex-1" data-testid="commit-subject">
+            {commitSubject(commit.message) ? <LinkifiedText text={commitSubject(commit.message)} links={links} imported={sourceUrl(links)} /> : '(no message)'}
+          </h1>
+          <Link href={repoHref('/repo/tree', addr, { ref: full })} className={cn(buttonClass({ variant: 'outline', size: 'sm' }), 'shrink-0 max-sm:order-last')} data-testid="commit-browse">
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden /> Browse files
+          </Link>
+        </div>
         {body ? <CommitBody body={body} links={links} /> : null}
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] coarse:gap-y-3 text-anvil-500 dark:text-anvil-400">
           <CommitByline commit={commit} />

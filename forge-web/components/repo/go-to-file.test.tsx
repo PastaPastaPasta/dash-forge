@@ -149,6 +149,27 @@ describe('GoToFile', () => {
     expect(push).toHaveBeenCalledWith(expect.stringContaining(`path=${encodeURIComponent(first as string)}`))
   })
 
+  it('offers a code search for a name no file has, and Enter takes it', async () => {
+    await render()
+    await type('parseHeader')
+    await walkDone(['src/validation.cpp'])
+    await vi.waitFor(() => expect(el.textContent).toContain('Search code for “parseHeader”'))
+    const offer = el.querySelector('[data-testid="go-to-file-search"]')
+    expect(offer?.getAttribute('href')).toMatch(/^\/repo\/search\/?\?.*query=parseHeader/)
+    expect(input().getAttribute('aria-activedescendant')).toBe(offer?.closest('[role=option]')?.id)
+    await key('Enter')
+    expect(push).toHaveBeenCalledWith(offer?.getAttribute('href'))
+  })
+
+  it('does not offer it while the files are still being listed', async () => {
+    index = null
+    await render()
+    await type('parseHeader')
+    await key('Enter')
+    expect(el.textContent).toContain('Listing files')
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('focuses on t, and Escape clears it', async () => {
     await render()
     // jsdom lays nothing out: give the box a client rect so it counts as visible.

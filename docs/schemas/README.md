@@ -17,6 +17,7 @@ The exit code says which schema applies: 0, the command's own; anything else, th
 | `dg auth keys disable` | [`auth-keys-disable.schema.json`](dg/auth-keys-disable.schema.json) |
 | `dg auth keys list` | [`auth-keys-list.schema.json`](dg/auth-keys-list.schema.json) |
 | `dg auth keys rotate` | [`auth-keys-rotate.schema.json`](dg/auth-keys-rotate.schema.json) |
+| `dg auth lock` | [`auth-lock.schema.json`](dg/auth-lock.schema.json) |
 | `dg auth login` | [`auth-login.schema.json`](dg/auth-login.schema.json) |
 | `dg auth logout` | [`auth-logout.schema.json`](dg/auth-logout.schema.json) |
 | `dg auth name register` | [`auth-name-register.schema.json`](dg/auth-name-register.schema.json) |

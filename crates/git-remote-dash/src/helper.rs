@@ -7413,11 +7413,14 @@ fn handed_or_load(resolve: impl FnOnce() -> Result<PathBuf>) -> Result<BridgeIde
 pub fn load_identity(key_path: &Path) -> Result<BridgeIdentity> {
     let shown = forge_core::keystore::describe_key_source(key_path);
     // Only when no passphrase could be had does the file's kind matter.
-    if !forge_core::sealed::passphrase_available() && forge_core::keystore::is_sealed_file(key_path)
+    if !forge_core::sealed::passphrase_available()
+        && forge_core::keystore::is_sealed_file(key_path)
+        && !forge_core::unlock_cache::is_unlocked(key_path)
     {
         return Err(sealed_key_needs_passphrase(&shown).into());
     }
-    BridgeIdentity::load_from_file(key_path)
+    BridgeIdentity::unlock_source_kept(key_path)
+        .and_then(|key| BridgeIdentity::from_source_text(key.expose()))
         .with_context(|| format!("loading identity from {shown}"))
 }
 
@@ -7529,15 +7532,17 @@ fn key_source_configured(url: &DashUrl, owner_id: &str) -> bool {
         && resolve_key_path(url, owner_id).is_ok_and(|p| p.exists())
 }
 
-/// Whether the key source a push would load is a file sealed with a passphrase and no
-/// `DASH_FORGE_PASSPHRASE` is set: loading it would ask on the terminal.
+/// Whether the key source a push would load is a file sealed with a passphrase, not unlocked
+/// here, and no `DASH_FORGE_PASSPHRASE` is set: loading it would ask on the terminal.
 fn key_source_needs_passphrase(url: &DashUrl, owner_id: &str) -> bool {
     if HANDED_KEY.get().is_some()
         || std::env::var_os("DASH_FORGE_PASSPHRASE").is_some_and(|v| !v.is_empty())
     {
         return false;
     }
-    resolve_key_path(url, owner_id).is_ok_and(|p| forge_core::keystore::is_sealed_file(&p))
+    resolve_key_path(url, owner_id).is_ok_and(|p| {
+        forge_core::keystore::is_sealed_file(&p) && !forge_core::unlock_cache::is_unlocked(&p)
+    })
 }
 
 /// Resolve the identity key source: `DASH_FORGE_KEY` if set, else (for `dash://<owner>/…`)

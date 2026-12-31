@@ -12,7 +12,7 @@ import { useOrgMember } from '@/hooks/use-orgs'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import { Archive, Code2, GitFork, GitPullRequest, KanbanSquare, Lock, MessageSquare, MoreHorizontal, Settings, ShieldCheck, Tag, Users } from 'lucide-react'
-import { hasCode, isLive, type RepoHome } from '@/lib/view'
+import { isLive, type RepoHome } from '@/lib/view'
 import { CopyLinkButton } from '@/components/ui/copy-link'
 import { Author } from '@/components/author'
 import { OwnerAuthor } from '@/components/org/owner-author'
@@ -23,6 +23,7 @@ import { useBoardsDeployed } from '@/hooks/use-board'
 import { repoHref, useParam, type RepoAddress } from '@/hooks/use-query-param'
 import { usePathname, useShortAddressBar } from '@/hooks/use-route'
 import { cn, shortId } from '@/lib/utils'
+import { useMinWidth } from '@/hooks/use-prefs'
 import { TabStrip } from '@/components/ui/tab-strip'
 import { bareRoute, ownerLabel } from '@/lib/page-title'
 import { LookalikeNote } from '@/components/lookalike-note'
@@ -122,8 +123,7 @@ export function showsBoardsTab(deployed: boolean | null | undefined, current: Re
 
 /**
  * The Settings tab for a viewer: Settings for a maintainer and for a member of the organization
- * that owns the repo (who asks for changes), Members for another member, none for an outsider,
- * who alone gets Fork as the primary button.
+ * that owns the repo (who asks for changes), Members for another member, none for an outsider.
  */
 export function settingsTabFor(role: ViewerRole, orgMember: boolean): 'settings' | 'members' | null {
   if (role === 'maintainer' || orgMember) return 'settings'
@@ -173,6 +173,18 @@ export function ArchivedBanner({ addr, maintainer }: { addr: RepoAddress; mainta
   )
 }
 
+/** Tailwind's `md`: from here the header has its search box and room for every action. */
+const HEADER_WIDE = 768
+
+/**
+ * Whether a phone gets the one-line header: the front page introduces the repo (and has Fork, Star
+ * and the rest), every other page gives that space to what it shows. `hasBody`: the page has
+ * something under the header, not a notice in its place.
+ */
+export function briefOnPhones(pathname: string, hasBody: boolean): boolean {
+  return hasBody && pathname.replace(/\/$/, '') !== '/repo'
+}
+
 export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; addr: RepoAddress; hasBody?: boolean }): JSX.Element {
   const pathname = bareRoute(usePathname())
   const current = activeRepoTab(pathname)
@@ -183,6 +195,8 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
   // A member of the organization that owns this public repo asks for changes the organization signs.
   const settingsTab = settingsTabFor(role, useOrgMember(home.repo.ownerId) && home.repo.visibility === 'public')
   const boards = useBoardsDeployed(home.repo.forge)
+  const brief = briefOnPhones(pathname, hasBody)
+  const wide = useMinWidth(HEADER_WIDE)
   const TitleTag = hasBody && VIEWS_WITH_OWN_H1.includes(pathname) ? 'div' : 'h1'
   // The owner pill reads the same name: no extra request. Look-alikes of known names (TS-24).
   // An organization with no DPNS name shows the name it chose, read once with the owner chip.
@@ -229,7 +243,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
                 45vw it cut a DPNS name to three letters on a phone. "/ name" goes under it when the
                 two do not fit one line, and the name truncates. */}
             <span className="flex min-w-0 max-w-full shrink-0">
-              <OwnerAuthor ownerId={home.repo.ownerId} className="min-w-0 max-w-full" />
+              <OwnerAuthor ownerId={home.repo.ownerId} nameOnly={brief && !wide && ownerLookup != null} className="min-w-0 max-w-full" />
             </span>
             <span className="flex min-w-0 max-w-full items-center gap-2">
               <span className="text-anvil-300 dark:text-anvil-600" aria-hidden>/</span>
@@ -250,13 +264,16 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
             iconOnlyOnPhones
             className="border-transparent bg-transparent text-anvil-500 hover:bg-anvil-100 hover:text-anvil-800 dark:border-transparent dark:text-anvil-400 dark:hover:bg-anvil-800 dark:hover:text-anvil-100"
           />
-          <div role="group" aria-label="Fork or pin" className="inline-flex items-center [&>button:not(:first-of-type)]:-ml-px [&>button:not(:first-of-type)]:rounded-l-none [&>button:not(:last-of-type)]:rounded-r-none">
-            {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={settingsTab === null && pathname === '/repo' && hasCode(home)} /> : null}
-            <PinButton repo={home.repo} member={role !== null} />
+          {/* Turning a phone must not hide an open Fork dialog, which is drawn in here. */}
+          <div className={cn('contents', brief && 'max-md:[&:not(:has([role=dialog]))]:hidden')} data-testid="repo-header-actions">
+            <div role="group" aria-label="Fork or pin" className="inline-flex items-center [&>button:not(:first-of-type)]:-ml-px [&>button:not(:first-of-type)]:rounded-l-none [&>button:not(:last-of-type)]:rounded-r-none">
+              {home.repo.visibility === 'public' ? <ForkButton parent={home.repo} defaults={{ defaultBranch: home.defaultBranch, description: home.description }} primary={false} /> : null}
+              <PinButton repo={home.repo} member={role !== null} />
+            </div>
+            <WatchButton repo={home.repo} />
+            <StarButton repo={home.repo} count={home.starCount} lookalikes={lookalikes} />
+            <RepoMoreMenu home={home} addr={addr} load={current === 'code'} />
           </div>
-          <WatchButton repo={home.repo} />
-          <StarButton repo={home.repo} count={home.starCount} lookalikes={lookalikes} />
-          <RepoMoreMenu home={home} addr={addr} load={current === 'code'} />
         </div>
       </div>
 
@@ -266,7 +283,7 @@ export function RepoHeader({ home, addr, hasBody = true }: { home: RepoHome; add
       <OrgConnectNote ownerId={home.repo.ownerId} />
 
       {home.description ? (
-        <p className="mt-2 max-w-3xl text-dense text-anvil-600 dark:text-anvil-300">{home.description}</p>
+        <p className={cn('mt-2 max-w-3xl text-dense text-anvil-600 dark:text-anvil-300', brief && 'max-md:hidden')}>{home.description}</p>
       ) : null}
 
       <MovedBanner home={home} />

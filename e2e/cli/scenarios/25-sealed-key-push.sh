@@ -14,8 +14,11 @@
 #   5. A plain `git push` with no terminal fails with E303 naming the ways out (a terminal, the
 #      keychain, `dg init`, DASH_FORGE_PASSPHRASE), and writes nothing.
 #   6. A fresh clone is at the pushed tip.
+#   7. By default the typed passphrase keeps the file unlocked for a while (where the kernel has a
+#      session keyring): the next command does not ask, and `dg auth lock` ends it. Steps 3-6 run
+#      with DASH_FORGE_UNLOCK_MINUTES=0, where every command asks.
 #
-# The passphrase is only ever typed at a prompt (expect drives a pty) in steps 3-4; neither
+# The passphrase is only ever typed at a prompt (expect drives a pty) in steps 3, 4 and 7; neither
 # the transcript nor any output holds it or the key.
 #
 # Runs as an identity minted for this run (`E2E_S25_IDENTITY` names a pre-minted file instead),
@@ -60,6 +63,7 @@ mkdir -p -m 700 "$XDG_CONFIG_HOME/dash-forge"
 : >"$XDG_CONFIG_HOME/dash-forge/.migrated-from-home-config"
 printf '[user]\n\tname = e2e s25\n\temail = s25@dash-forge.test\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' >"$GIT_CONFIG_GLOBAL"
 unset DASH_FORGE_KEY DASH_FORGE_PASSPHRASE GH_CONFIG_DIR
+export DASH_FORGE_UNLOCK_MINUTES=0
 PASS="e2e-${RUN_ID}-sealed-passphrase"
 NAME="e2e-sealed-push-${RUN_ID}"
 NAME="$(printf '%s' "${NAME:0:63}" | tr 'A-Z' 'a-z')"
@@ -191,5 +195,23 @@ if git_dash_retry "$MINTED" "$LOG-clone" clone -q "$REMOTE" "$CLONE"; then
 else
   cat "$LOG-clone.err" >&2; bad "clone"
 fi
+
+step "7. the file stays unlocked for a while, until dg auth lock"
+unset DASH_FORGE_UNLOCK_MINUTES
+status_tty() { RUST_LOG=error NO_COLOR=1 run_tty "$LOG-status$1.tty" "$DG" auth status; }
+status_tty 1
+check "the first command asks once" assert_eq "1" "$(prompts "$LOG-status1.tty")"
+if grep -qE 'keyring +_(uid_)?ses' /proc/keys 2>/dev/null; then
+  check "it says for how long the file stays unlocked" assert_file_contains "$LOG-status1.tty" "unlocked for 15 minutes"
+  status_tty 2
+  check "the next one does not ask" assert_eq "0" "$(prompts "$LOG-status2.tty")"
+  "$DG" auth lock >/dev/null
+  status_tty 3
+  check "after dg auth lock it asks again" assert_eq "1" "$(prompts "$LOG-status3.tty")"
+  "$DG" auth lock >/dev/null
+else
+  ok "no session keyring here: every command asks"
+fi
+check "no passphrase or key in the transcript" no_secret_in "$LOG-status1.tty"
 
 finish_scenario

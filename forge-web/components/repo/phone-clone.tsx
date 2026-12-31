@@ -50,5 +50,5 @@ export function PhoneCloneBox({ home, addr, selected }: { home: RepoHome; addr: 
     setClaimed(true)
     return () => setClaimed(false)
   }, [shown, setClaimed])
-  return shown ? <CloneBox home={home} addr={addr} selected={selected} folded /> : null
+  return shown ? <CloneBox home={home} addr={addr} selected={selected} folded highlight={role === null} /> : null
 }

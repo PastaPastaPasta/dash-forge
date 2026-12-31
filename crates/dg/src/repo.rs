@@ -28,6 +28,7 @@ use crate::publish::Report;
 use crate::storage_wizard::shell_word;
 
 pub use crate::publish::init;
+use crate::web_url::Link;
 use crate::{RepoBackendCommand, RepoCommand};
 use forge_core::rules::v2::Visibility;
 
@@ -111,10 +112,57 @@ pub async fn run(ctx: &Ctx, cmd: &RepoCommand) -> Result<()> {
     }
 }
 
+/// A link that pins a repository's id was copied from that repository's page. Its `owner/name`
+/// may name another by now (a username can move), which must not be cloned in its place.
+async fn same_repo_as_the_page(ctx: &Ctx, repo: &str, repo_ref: &RepoRef, id: &str) -> Result<()> {
+    let client = ctx.connect().await?;
+    let named = crate::common::resolve_for(&client, None, repo_ref).await?;
+    if named.repo_id == id {
+        return Ok(());
+    }
+    Err(UserError::new(
+        codes::INVALID_REPO_REF,
+        "this link is to another repository than its name",
+    )
+    .cause(format!(
+        "`{repo}` is the repository {} now, and the link is to {id}",
+        named.repo_id
+    ))
+    .fix(format!(
+        "to clone the one the link is to: `git clone -c dash.network={} dash://{id}`",
+        ctx.network_label()
+    ))
+    .fix(format!(
+        "to clone the other: `dg repo clone {repo} --network {}`",
+        ctx.network_label()
+    ))
+    .note("nothing was cloned")
+    .into())
+}
+
+fn clone_dest_taken(ctx: &Ctx, dest: &Path, repo: &str, link: &Link) -> anyhow::Error {
+    // The link named the network; its `owner/name` alone does not.
+    let network = match link {
+        Link::Repo(_) => format!(" --network {}", ctx.network_label()),
+        Link::No | Link::NoRepo | Link::Elsewhere => String::new(),
+    };
+    crate::errors::usage(format!(
+        "{} already exists and is not an empty directory: pass another directory \
+         (`dg repo clone {repo} <dir>{network}`)",
+        dest.display()
+    ))
+}
+
 /// `git clone dash://<owner>/<name> [<dir>]` on `dg`'s network, then pin that network in the
 /// clone's git config, so `cd <dir> && git push` works in any shell (L-21). The helper does
 /// the cloning; its progress and errors go to the terminal as with a plain `git clone`.
 async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
+    // The link's network is this run's already (`Ctx::resolve`).
+    let link = crate::web_url::read(repo);
+    let repo = match &link {
+        Link::Repo(r) => r.repo.as_str(),
+        Link::No | Link::NoRepo | Link::Elsewhere => repo,
+    };
     let repo_ref = RepoRef::parse(repo)?;
     let Some(owner) = &repo_ref.owner else {
         return Err(crate::errors::usage(
@@ -123,15 +171,14 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     };
     // E702 with dg's own fix (flags) before git runs, rather than the helper's git-shaped one.
     ctx.target.require_v2()?;
+    if let Link::Repo(crate::web_url::WebRepo { pin: Some(id), .. }) = &link {
+        same_repo_as_the_page(ctx, repo, &repo_ref, id).await?;
+    }
     let url = format!("dash://{owner}/{}", repo_ref.name);
     let dest = dir.unwrap_or_else(|| Path::new(clone_dir_name(&repo_ref.name)));
     // git refuses a non-empty destination; say so here, where --json can show it.
     if !clone_dest_usable(dest) {
-        return Err(crate::errors::usage(format!(
-            "{} already exists and is not an empty directory: pass another directory \
-             (`dg repo clone {repo} <dir>`)",
-            dest.display()
-        )));
+        return Err(clone_dest_taken(ctx, dest, repo, &link));
     }
     if !helper_installed() {
         return Err(helper_missing(format!("could not clone {url}")).into());
@@ -141,7 +188,7 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     // an empty clone is put on the repository's branch below: git's own advice about naming
     // it would only add noise
     cmd.args(["-c", "advice.defaultBranchName=false"])
-        .arg("clone")
+        .args(["clone", "--"])
         .arg(&url)
         .arg(dest)
         .envs(report.env())

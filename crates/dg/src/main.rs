@@ -71,6 +71,7 @@ mod storage_wizard;
 mod sync;
 mod verify_app;
 mod verify_mirror;
+mod web_url;
 mod webhook;
 
 use std::path::PathBuf;
@@ -527,10 +528,11 @@ pub enum RepoCommand {
     ///
     /// With --push, also add the remote and push the current branch.
     Create(Box<RepoCreateArgs>),
-    /// Clone a repo (`owner/name`) with `git clone dash://…`, and record this network in the
-    /// clone's git config so `git push` from it goes to the same place.
+    /// Clone a repo (`owner/name`, or its web address) with `git clone dash://…`, and record this
+    /// network in the clone's git config so `git push` from it goes to the same place.
     Clone {
-        /// The repository (`owner/name`).
+        /// The repository: `owner/name`, or the link to any of its pages on forge.dashhq.org or
+        /// testnet-forge.dashhq.org (which also chooses the network).
         repo: String,
         /// Where to clone it (default: the repository's name).
         dir: Option<std::path::PathBuf>,

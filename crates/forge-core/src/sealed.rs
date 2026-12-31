@@ -15,7 +15,8 @@
 //! makes decryption fail instead of making it cheaper to attack. A wrong passphrase and a
 //! modified file both fail the same way.
 //!
-//! Where the passphrase comes from: the `DASH_FORGE_PASSPHRASE` environment variable (CI,
+//! Where the passphrase comes from: a file opened a moment ago in this login session may need none
+//! ([`crate::unlock_cache`]); else the `DASH_FORGE_PASSPHRASE` environment variable (CI,
 //! scripts), else a hidden prompt on the terminal (`/dev/tty`, or the Windows console
 //! `CONIN$`, so it also works in `git-remote-dash`, whose stdin and stdout belong to git). A `git push` that `dg` runs never
 //! asks: `dg` hands the helper the key it already unlocked ([`crate::key_handoff`]).
@@ -124,13 +125,10 @@ pub fn is_sealed(raw: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(raw).is_ok_and(|v| v.get("dashForgeSealed").is_some())
 }
 
-fn derive_key(
-    passphrase: &str,
-    salt: &[u8],
-    m: u32,
-    t: u32,
-    p: u32,
-) -> Result<Zeroizing<[u8; 32]>> {
+/// The key a sealed file is encrypted with: Argon2id(passphrase, the file's salt).
+pub(crate) type FileKey = Zeroizing<[u8; 32]>;
+
+fn derive_key(passphrase: &str, salt: &[u8], m: u32, t: u32, p: u32) -> Result<FileKey> {
     let params = Params::new(m, t, p, Some(32))
         .map_err(|e| Error::Config(format!("invalid sealed-file parameters: {e}")))?;
     let mut key = Zeroizing::new([0u8; 32]);
@@ -186,22 +184,53 @@ pub fn seal(plaintext: &[u8], passphrase: &str) -> Result<String> {
 
 /// Open a sealed file's JSON text with `passphrase`.
 pub fn open(raw: &str, passphrase: &str) -> Result<Zeroizing<Vec<u8>>> {
-    let bad = |why: &str| Error::Config(format!("not a readable sealed file: {why}"));
-    let env: Envelope = serde_json::from_str(raw).map_err(|_| bad("malformed"))?;
-    if env.dash_forge_sealed != FORMAT || env.kdf != KDF || env.cipher != CIPHER {
-        return Err(bad("unsupported format version, KDF or cipher"));
-    }
-    if env.m > MAX_M_COST || env.t > MAX_T_COST || env.p != P_COST {
-        return Err(bad("KDF parameters out of range"));
-    }
-    let salt = hex::decode(&env.salt).map_err(|_| bad("salt"))?;
-    let nonce = hex::decode(&env.nonce).map_err(|_| bad("nonce"))?;
-    let ct = hex::decode(&env.ciphertext).map_err(|_| bad("ciphertext"))?;
-    if nonce.len() != 24 || salt.len() < 16 {
-        return Err(bad("salt or nonce length"));
+    open_keyed(raw, passphrase).map(|(plain, _)| plain)
+}
+
+/// [`open`], with the file's key, which opens it again without the passphrase ([`open_with`]).
+pub(crate) fn open_keyed(raw: &str, passphrase: &str) -> Result<(Zeroizing<Vec<u8>>, FileKey)> {
+    let env = parse(raw)?;
+    let salt = hex::decode(&env.salt).map_err(|_| unreadable("salt"))?;
+    if salt.len() < 16 {
+        return Err(unreadable("salt length"));
     }
     let key = derive_key(passphrase, &salt, env.m, env.t, env.p)?;
-    let cipher = XChaCha20Poly1305::new((&*key).into());
+    Ok((decrypt(&env, &key)?, key))
+}
+
+/// Open a sealed file's JSON text with the key [`open_keyed`] derived for it.
+pub(crate) fn open_with(raw: &str, key: &FileKey) -> Result<Zeroizing<Vec<u8>>> {
+    decrypt(&parse(raw)?, key)
+}
+
+/// A sealed file's salt, random per sealing; `None` when `raw` is not a sealed file.
+pub(crate) fn salt_of(raw: &str) -> Option<Vec<u8>> {
+    let salt = hex::decode(parse(raw).ok()?.salt).ok()?;
+    (16..=64).contains(&salt.len()).then_some(salt)
+}
+
+fn unreadable(why: &str) -> Error {
+    Error::Config(format!("not a readable sealed file: {why}"))
+}
+
+fn parse(raw: &str) -> Result<Envelope> {
+    let env: Envelope = serde_json::from_str(raw).map_err(|_| unreadable("malformed"))?;
+    if env.dash_forge_sealed != FORMAT || env.kdf != KDF || env.cipher != CIPHER {
+        return Err(unreadable("unsupported format version, KDF or cipher"));
+    }
+    if env.m > MAX_M_COST || env.t > MAX_T_COST || env.p != P_COST {
+        return Err(unreadable("KDF parameters out of range"));
+    }
+    Ok(env)
+}
+
+fn decrypt(env: &Envelope, key: &FileKey) -> Result<Zeroizing<Vec<u8>>> {
+    let nonce = hex::decode(&env.nonce).map_err(|_| unreadable("nonce"))?;
+    let ct = hex::decode(&env.ciphertext).map_err(|_| unreadable("ciphertext"))?;
+    if nonce.len() != 24 {
+        return Err(unreadable("nonce length"));
+    }
+    let cipher = XChaCha20Poly1305::new((&**key).into());
     let aad = env.aad();
     cipher
         .decrypt(

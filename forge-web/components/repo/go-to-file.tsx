@@ -24,6 +24,7 @@ import { rootTreeOf, type PeeledTip } from '@/lib/view/tip'
 import { repoKey, type RepoRef } from '@/lib/repo'
 import { Dialog } from '@/components/ui/dialog'
 import { indexedFilePaths, indexListsTip, repoFilesWalk } from '@/lib/view/repo-facts'
+import { CODE_SEARCH_ROUTE } from '@/components/repo/code-search-box'
 import { fuzzyRank, type FuzzyHit } from '@/lib/view/fuzzy'
 import { plural } from '@/lib/view/format'
 import { isPageShortcut } from '@/lib/focus'
@@ -101,6 +102,9 @@ export function GoToFile({
   const q = query.trim()
   const hits = useMemo(() => (q === '' || paths === null ? [] : fuzzyRank(q, paths, RESULTS)), [q, paths])
   const hrefOf = (path: string): string => repoHref('/repo/blob', addr, { path, ...(refParam ? { ref: refParam } : {}) })
+  // No file of that name: the words may be in the files instead.
+  const noFile = q !== '' && paths !== null && hits.length === 0
+  const searchHref = repoHref(CODE_SEARCH_ROUTE, addr, { query: q, ...(refParam ? { ref: refParam } : {}) })
   const optionId = (i: number): string => `${listId}-${i}`
 
   // `t` starts typing a file name, as on GitHub.
@@ -130,10 +134,10 @@ export function GoToFile({
       document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' })
     } else if (e.key === 'Enter') {
       const hit = hits[active]
-      if (hit === undefined) return
+      if (hit === undefined && !noFile) return
       e.preventDefault()
       onOpen?.()
-      router.push(hrefOf(hit.path))
+      router.push(hit === undefined ? searchHref : hrefOf(hit.path))
     } else if (e.key === 'Escape') {
       // In the dialog, Escape closes it (the dialog's own handler).
       if (inDialog) return
@@ -166,7 +170,7 @@ export function GoToFile({
           aria-expanded={open}
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-activedescendant={open && hits[active] !== undefined ? optionId(active) : undefined}
+          aria-activedescendant={noFile ? optionId(0) : open && hits[active] !== undefined ? optionId(active) : undefined}
           autoComplete="off"
           spellCheck={false}
           data-testid="go-to-file"
@@ -187,7 +191,23 @@ export function GoToFile({
         >
           {searching ? <li className="px-3 py-1.5 text-anvil-500 dark:text-anvil-400">Listing files…</li> : null}
           {walk.error && paths === null ? <li className="px-3 py-1.5 text-danger-700 dark:text-danger-400">{walk.error}</li> : null}
-          {!searching && paths !== null && hits.length === 0 ? <li className="px-3 py-1.5 text-anvil-500 dark:text-anvil-400">No matching file.</li> : null}
+          {noFile ? (
+            <>
+              <li className="px-3 py-1.5 text-anvil-500 dark:text-anvil-400">No matching file.</li>
+              <li id={optionId(0)} role="option" aria-selected>
+                <Link
+                  href={searchHref}
+                  tabIndex={-1}
+                  onClick={onOpen}
+                  className="flex items-center gap-2 bg-anvil-100 px-3 py-1.5 text-dense text-anvil-900 coarse:min-h-11 dark:bg-anvil-800 dark:text-anvil-50"
+                  data-testid="go-to-file-search"
+                >
+                  <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 truncate">Search code for “{q}”</span>
+                </Link>
+              </li>
+            </>
+          ) : null}
           {hits.map((hit, i) => (
             <li key={hit.path} id={optionId(i)} role="option" aria-selected={i === active} onMouseMove={() => setActive(i)}>
               <Link

@@ -73,6 +73,9 @@ pub enum AuthCommand {
     /// bridge-format file (0600) or a `dfk1:` value for CI (`--format dfk1`). Sign in elsewhere
     /// with `dg auth login <file>`, or use the file as DASH_FORGE_KEY.
     Export(ExportArgs),
+    /// Ask for the passphrase again: a passphrase-protected key file stays unlocked for 15
+    /// minutes after its last use (Linux without a keychain; DASH_FORGE_UNLOCK_MINUTES).
+    Lock,
     /// Forget the stored key on this computer (it stays valid on Platform until disabled).
     Logout {
         /// Also disable the key on Platform (needs the master key once).
@@ -95,6 +98,7 @@ impl AuthCommand {
             AuthCommand::Keys(k) => k.context(),
             AuthCommand::Name(_) => "name not registered",
             AuthCommand::Export(_) => "nothing exported",
+            AuthCommand::Lock => "could not lock the key",
             AuthCommand::Logout { .. } => "logout failed",
         }
     }
@@ -250,6 +254,10 @@ pub async fn run(ctx: &Ctx, cmd: &AuthCommand) -> Result<()> {
             name_register(ctx, label, master.as_deref()).await
         }
         AuthCommand::Export(args) => export(ctx, args).await,
+        AuthCommand::Lock => {
+            lock(ctx);
+            Ok(())
+        }
         AuthCommand::Logout { disable, master } => logout(ctx, *disable, master.as_deref()).await,
     }
 }
@@ -1989,6 +1997,24 @@ async fn export(ctx: &Ctx, args: &ExportArgs) -> Result<()> {
     Ok(())
 }
 
+/// Lock the key file this login session keeps unlocked.
+fn lock(ctx: &Ctx) {
+    let was_unlocked = forge_core::unlock_cache::lock();
+    ctx.emit(
+        json!({ "status": "locked", "wasUnlocked": was_unlocked }),
+        || {
+            println!(
+                "{}",
+                if was_unlocked {
+                    "✓ locked: the next command asks for the passphrase"
+                } else {
+                    "✓ nothing was unlocked"
+                }
+            );
+        },
+    );
+}
+
 async fn logout(ctx: &Ctx, disable: bool, master: Option<&std::path::Path>) -> Result<()> {
     let network = ctx.network_label();
     // Never `unwrap_or_default`: this config is saved back, which would replace a file that
@@ -2051,6 +2077,7 @@ async fn logout(ctx: &Ctx, disable: bool, master: Option<&std::path::Path>) -> R
         config.default_identity_id = None;
         config.save()?;
     }
+    forge_core::unlock_cache::lock();
     let store::Removed { removed, kept } = removed?;
     let kept_at: Vec<&str> = kept.iter().map(|k| k.at.as_str()).collect();
     ctx.emit(

@@ -242,6 +242,10 @@ cmd('auth export', 'The identity file written.', {
     'status': E('exported'), 'path': S, 'identityId': S, 'keyId': nl(I), 'encrypted': B, 'format': S, 'network': S,
     'scope': E('group', 'core'), 'group': S, 'boundContract': S, **GROUP,
 }, ['status', 'path', 'identityId'])
+cmd('auth lock', 'The passphrase-protected key file is asked for again.', {
+    'status': E('locked'),
+    'wasUnlocked': D('Whether a key file was still unlocked in this login session.', B),
+}, ['status', 'wasUnlocked'])
 cmd('auth logout', 'Signed out on this computer.', {
     'status': E('logged_out'), 'identityId': S, 'removed': ANY,
     'keptAt': D('Copies kept before removing a key that holds the master key, or that dg could not open to check, '

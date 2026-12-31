@@ -111,7 +111,7 @@ A document query whose where-clauses fit none of the type's indexes is E201 too:
 
 ## E203
 
-**Invalid repository reference or `dash://` URL.** `dg` takes `owner/name`, where `owner` is the owner's base58 identity id or DPNS username (`alice`, `@alice`, `alice.dash`), a bare `name` for your own repositories, or the repository's id. The helper takes `dash://<owner>/<repo>` (identity id or DPNS username) or `dash://<repo id>`. A reference with more than one `/` (`alice/b/c`) is E203 too.
+**Invalid repository reference or `dash://` URL.** `dg` takes `owner/name`, where `owner` is the owner's base58 identity id or DPNS username (`alice`, `@alice`, `alice.dash`), a bare `name` for your own repositories, or the repository's id. The helper takes `dash://<owner>/<repo>` (identity id or DPNS username) or `dash://<repo id>`. A reference with more than one `/` (`alice/b/c`) is E203 too. `dg repo clone` also takes the address of any page of the repository on forge.dashhq.org or testnet-forge.dashhq.org; other commands name the `owner/name` to use instead.
 
 **What to do:** use `owner/name`, e.g. `dg repo view alice/project` or `dg repo view ExampLeidentityExampLeidentityExampLeidentEx/project`.
 
@@ -182,7 +182,7 @@ Reads do not open the key: `dg auth status`, `dg auth balance`, and `dg storage 
 
 Two cases have their own message:
 
-- **A sealed key, and no terminal to ask for the passphrase on.** For example, a `git push` from a GUI client or a cron job, `GIT_TERMINAL_PROMPT=0`, or a `dg` write under `--json` or without a terminal. Any of these works:
+- **A sealed key that is not [unlocked](guides/identity-and-keys.md#a-sealed-key-file-stays-unlocked-for-a-while), and no terminal to ask for the passphrase on.** For example, a `git push` from a GUI client or a cron job, `GIT_TERMINAL_PROMPT=0`, or a `dg` write under `--json` or without a terminal. Any of these works:
   - run the same command in a terminal;
   - keep the key in the OS keychain (`dg auth login` without `DASH_FORGE_NO_KEYCHAIN`);
   - push through `dg init`, which asks once and hands the key to git;
