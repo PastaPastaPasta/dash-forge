@@ -165,6 +165,10 @@ export function CloneBox({ home, addr, selected, folded = false, highlight = fal
   )
 }
 
+const COPY_HIGHLIGHTED = 'bg-forge-700 text-white hover:bg-forge-800'
+const COPY_PLAIN =
+  'border-l border-anvil-300 bg-white text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50'
+
 /**
  * A command on one line that scrolls sideways rather than wrapping mid-id, with a Copy button
  * that says when it copied. `what` completes the button's name for screen readers; `highlight`
@@ -193,9 +197,7 @@ export function CommandBox({ text, what, compact = false, highlight = false }: {
         onClick={() => void copy()}
         className={cn(
           'inline-flex shrink-0 items-center gap-1 px-2 font-medium coarse:min-h-11 coarse:px-3',
-          highlight
-            ? 'bg-forge-700 text-white hover:bg-forge-800'
-            : 'border-l border-anvil-300 bg-white text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50',
+          highlight ? COPY_HIGHLIGHTED : COPY_PLAIN,
           compact ? 'text-[11px]' : 'text-[12px]',
         )}
       >

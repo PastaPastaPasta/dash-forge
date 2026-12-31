@@ -110,8 +110,9 @@ Things to know:
 
 On Linux, once you type the passphrase of a sealed key file, `dg` and `git-remote-dash` open that file without asking for 15 minutes after its last use, as `sudo` does.
 
-- What is kept is the key that decrypts that one file, never the passphrase or your identity key. It stays in the kernel's session keyring: in memory, not on disk, and gone when you log out.
-- It is kept per login session. A second SSH login asks for itself; terminals of one desktop login share it. Any program you run in that session can use it during that time, as with an unlocked keychain.
+- What is kept is the key that decrypts that one file, never the passphrase or your identity key. It stays in the kernel's session keyring: in memory, not on disk.
+- It is kept per login session: terminals of one desktop login share it, and a second SSH login asks for itself. On a system that gives logins no session keyring of their own, all your logins share it.
+- Any program started from that session can use it during that time, as with an unlocked keychain.
 - `dg auth lock` locks it at once. `DASH_FORGE_UNLOCK_MINUTES` sets another number of minutes; `0` asks every time.
 - One file at a time is kept: opening another identity's file replaces it.
 - A full identity (master key or recovery phrase) is never kept, `dg auth export` always asks, and a passphrase from `DASH_FORGE_PASSPHRASE` is not kept.

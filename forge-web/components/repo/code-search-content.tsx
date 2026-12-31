@@ -687,11 +687,13 @@ export function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoA
                       </td>
                       <td className="whitespace-pre text-anvil-800 dark:text-anvil-100">
                         {/* The whole line opens the file there; the keyboard has the line number's link. */}
-                        <Link href={href(l.n)} tabIndex={-1} className="block min-h-5 pr-3" data-testid="code-search-line">
-                          {l.clippedStart ? <span aria-hidden>…</span> : null}
-                          <Marked text={l.text} ranges={l.ranges} />
-                          {l.clippedEnd ? <span aria-hidden>…</span> : null}
-                        </Link>
+                        {l.text.trim() === '' ? null : (
+                          <Link href={href(l.n)} tabIndex={-1} className="block pr-3" data-testid="code-search-line">
+                            {l.clippedStart ? <span aria-hidden>…</span> : null}
+                            <Marked text={l.text} ranges={l.ranges} />
+                            {l.clippedEnd ? <span aria-hidden>…</span> : null}
+                          </Link>
+                        )}
                       </td>
                     </tr>
                   ))}

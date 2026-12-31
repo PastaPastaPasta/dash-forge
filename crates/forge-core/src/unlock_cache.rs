@@ -4,9 +4,10 @@
 //! What is kept is the file's derived 32-byte key, never the passphrase or the identity key: it
 //! opens that one sealed file and nothing else, and sealing the file again makes it useless. It
 //! lives in the Linux kernel's **session keyring** ([`TTL_ENV`] minutes after its last use): in
-//! kernel memory, never swapped or written to disk, seen only by processes of this login
-//! session, and gone when the session ends. Programs running as you in that session can read
-//! it, as they can use an unlocked keychain or `ssh-agent`.
+//! kernel memory, never written to disk. Every program started from this login session can read
+//! it, as with an unlocked keychain or `ssh-agent`; opening the key also takes reading the file
+//! itself, which only its owner can. Where the system gives logins no session keyring of their
+//! own, the kernel uses one per user.
 //!
 //! Only a limited key's file is kept open: a full identity (master key or recovery words) asks
 //! every time. Elsewhere (macOS and Windows have a keychain; a container may forbid keyrings)
@@ -100,8 +101,15 @@ mod store {
     const MAX_LEN: usize = 128;
 
     /// The login session's keyring. Not created: one made here would end with this process.
+    #[cfg(not(test))]
     fn ring() -> Option<KeyRing> {
         KeyRing::from_special_id(KeyRingIdentifier::Session, false).ok()
+    }
+
+    /// A test's own, so tests never touch the developer's unlocked file, or each other's.
+    #[cfg(test)]
+    fn ring() -> Option<KeyRing> {
+        KeyRing::from_special_id(KeyRingIdentifier::Thread, true).ok()
     }
 
     fn find() -> Option<Key> {

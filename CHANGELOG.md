@@ -39,7 +39,7 @@ What a version number promises before 1.0 is described in [docs/VERSIONING.md](d
 
 - **Finding and reading code takes fewer steps.** A code search result opens the file at its first match, and any line of a result opens the file at that line. **Go to file** offers a code search when no file has that name. A commit has **Browse files**, which opens the files as they were then. On a phone, pages below the repo's front page keep one line of repo header, so code, diffs and conversations start higher, and a pull request's **Files** tab is on the screen. On the front page the highlighted button is Clone's **Copy**, not Fork, which costs money.
 
-- **`dg` asks for a key file's passphrase less often.** On Linux without a keychain, a passphrase-protected key file stays unlocked for 15 minutes after its last use, in that login session only. `dg auth lock` locks it now, and `DASH_FORGE_UNLOCK_MINUTES` changes the time (`0` asks every time). The key file itself is unchanged. `dg repo clone` also takes a repository's web address, from any of its pages, and clones from the network that site shows.
+- **`dg` asks for a key file's passphrase less often.** On Linux without a keychain, a passphrase-protected key file stays unlocked in your login session for 15 minutes after its last use. `dg auth lock` locks it now, and `DASH_FORGE_UNLOCK_MINUTES` changes the time (`0` asks every time). The key file itself is unchanged. `dg repo clone` also takes a repository's web address, from any of its pages, and clones from the network that site shows.
 
 ### Added
 

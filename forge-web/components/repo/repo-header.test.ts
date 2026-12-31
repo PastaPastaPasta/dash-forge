@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
-import { ArchivedBanner, TabLabel, VIEWS_WITH_OWN_H1, activeRepoTab, settingsTabFor, showsBoardsTab } from './repo-header'
+import { ArchivedBanner, TabLabel, VIEWS_WITH_OWN_H1, activeRepoTab, briefOnPhones, settingsTabFor, showsBoardsTab } from './repo-header'
 
 describe('ArchivedBanner', () => {
   const addr = { owner: 'alice', name: 'notes' }
@@ -26,6 +26,18 @@ describe('TabLabel', () => {
     const html = renderToStaticMarkup(createElement(TabLabel, { label: 'Pull requests' }))
     expect(html).toBe('<span class="max-sm:sr-only">Pull requests</span><span class="sm:hidden" aria-hidden="true">PRs</span>')
     expect(renderToStaticMarkup(createElement(TabLabel, { label: 'Issues' }))).toBe('Issues')
+  })
+})
+
+describe('briefOnPhones', () => {
+  it('keeps Fork, Star and the description on the front page and drops them where the code is', () => {
+    expect(briefOnPhones('/repo', true)).toBe(false)
+    expect(briefOnPhones('/repo/', true)).toBe(false)
+    for (const page of ['/repo/tree', '/repo/blob', '/repo/commit', '/repo/pull', '/repo/search']) expect(briefOnPhones(page, true)).toBe(true)
+  })
+
+  it('keeps them where the page shows only the header', () => {
+    expect(briefOnPhones('/repo/tree', false)).toBe(false)
   })
 })
 

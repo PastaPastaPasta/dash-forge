@@ -67,6 +67,15 @@ fn follows_repo_network(cmd: &crate::Command) -> bool {
     )
 }
 
+/// Whether the command writes the signing key itself out: it asks for a sealed key's passphrase
+/// even while the file is unlocked.
+fn writes_key_out(cmd: &crate::Command) -> bool {
+    matches!(
+        cmd,
+        crate::Command::Auth(crate::auth::AuthCommand::Export(_))
+    )
+}
+
 /// The web address `dg repo clone` was given, when it was given one.
 fn clone_link(cmd: &crate::Command) -> Option<crate::web_url::WebRepo> {
     let crate::Command::Repo(crate::RepoCommand::Clone { repo, .. }) = cmd else {
@@ -523,10 +532,7 @@ impl Ctx {
             stdin_tty: std::io::stdin().is_terminal(),
             allow_archived: cli.allow_archived,
             unlocked: std::sync::OnceLock::new(),
-            ask_passphrase: matches!(
-                cli.command,
-                crate::Command::Auth(crate::auth::AuthCommand::Export(_))
-            ),
+            ask_passphrase: writes_key_out(&cli.command),
             helper_ok: std::sync::OnceLock::new(),
             config_identity_id,
             source_facts: facts,
@@ -1166,6 +1172,17 @@ mod tests {
             .contains("stdin is not a terminal"));
         assert!(u.fix[0].contains("--yes"), "{:?}", u.fix);
         assert_eq!(u.note.as_deref(), Some("nothing was written"));
+    }
+
+    #[test]
+    fn only_an_export_asks_for_the_passphrase_of_an_unlocked_key() {
+        let asks = |cmd: &[&str]| {
+            use clap::Parser as _;
+            writes_key_out(&Cli::try_parse_from(cmd).unwrap().command)
+        };
+        assert!(asks(&["dg", "auth", "export", "-o", "key.json"]));
+        assert!(!asks(&["dg", "auth", "status"]));
+        assert!(!asks(&["dg", "auth", "lock"]));
     }
 
     /// A pasted link chooses the network as `--network` does, and never against it.

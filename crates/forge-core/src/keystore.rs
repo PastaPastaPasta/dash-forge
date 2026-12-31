@@ -840,9 +840,10 @@ impl BridgeIdentity {
                     .map_err(|_| Error::Io("the sealed identity file does not hold text".into()))
             };
             let via = crate::sealed::passphrase_env_in_use(passphrase_envs);
-            // A passphrase in the environment is the caller's own answer: nothing is kept.
-            let kept = kept && via.is_none();
-            if let Some(plain) = kept.then(|| crate::unlock_cache::open(&raw)).flatten() {
+            if let Some(plain) = (kept && via.is_none())
+                .then(|| crate::unlock_cache::open(&raw))
+                .flatten()
+            {
                 return text_of(&plain);
             }
             let pass = crate::sealed::passphrase_from(passphrase_envs, &shown, false)?;
@@ -852,7 +853,7 @@ impl BridgeIdentity {
             })?;
             let text = text_of(&plain)?;
             if kept {
-                Self::keep(&raw, &text, &key);
+                Self::keep(&raw, &text, &key, via);
             }
             return Ok(text);
         }
@@ -867,20 +868,20 @@ impl BridgeIdentity {
     /// Keep the sealed file `raw`, just written with a passphrase typed for it, unlocked as
     /// opening it would ([`Self::unlock_source_kept`]): the next command does not ask for it again.
     pub fn keep_new_file(raw: &str, passphrase: &Secret) {
-        if crate::sealed::passphrase_env_in_use(&[crate::sealed::PASSPHRASE_ENV]).is_some() {
-            return;
-        }
+        let via = crate::sealed::passphrase_env_in_use(&[crate::sealed::PASSPHRASE_ENV]);
         let Ok((plain, key)) = crate::sealed::open_keyed(raw, passphrase.expose()) else {
             return;
         };
         if let Ok(text) = std::str::from_utf8(&plain).map(Secret::new) {
-            Self::keep(raw, &text, &key);
+            Self::keep(raw, &text, &key, via);
         }
     }
 
-    /// Keep `raw`, which holds `text`, unlocked with its `key`, unless it holds a full identity.
-    fn keep(raw: &str, text: &Secret, key: &crate::sealed::FileKey) {
-        if !Self::from_source_text(text.expose()).is_ok_and(|b| !b.holds_master()) {
+    /// Keep `raw`, which holds `text`, unlocked with its `key`, unless it holds a full identity
+    /// or its passphrase came from the environment variable `via`: a script answers for itself.
+    fn keep(raw: &str, text: &Secret, key: &crate::sealed::FileKey, via: Option<&str>) {
+        if via.is_some() || !Self::from_source_text(text.expose()).is_ok_and(|b| !b.holds_master())
+        {
             return;
         }
         if let Some(minutes) = crate::unlock_cache::keep(raw, key) {
@@ -1121,6 +1122,37 @@ mod tests {
             "derivationPath": "m/44'/1'/0'/0/0"
         }
     }"#;
+
+    /// Only a limited key whose passphrase was typed stays unlocked: never a full identity, nor a
+    /// file a script opened with the passphrase variable.
+    #[test]
+    fn a_full_identity_and_a_scripts_passphrase_are_never_kept() {
+        const PASS: &str = "correct horse battery";
+        let identity = |words: &str| {
+            format!(
+                r#"{{"network":"testnet","identityId":"FAKE","identityKeys":[],"mnemonic":"{words}",
+                "assetLockKey":{{"wif":"","publicKeyHex":"","derivationPath":""}}}}"#
+            )
+        };
+        let limited = identity("");
+        let kept = |text: &str, via: Option<&str>| {
+            crate::unlock_cache::lock();
+            let raw = crate::sealed::seal(text.as_bytes(), PASS).unwrap();
+            let (_, key) = crate::sealed::open_keyed(&raw, PASS).unwrap();
+            BridgeIdentity::keep(&raw, &Secret::new(text), &key, via);
+            crate::unlock_cache::open(&raw).is_some()
+        };
+        assert!(!kept(FIXTURE, None), "a master key");
+        assert!(!kept(&identity("fake words"), None), "recovery words");
+        assert!(!kept("not an identity", None));
+        assert!(!kept(&limited, Some("DASH_FORGE_PASSPHRASE")));
+        // The control: a limited key is kept wherever the kernel has a keyring.
+        let raw = crate::sealed::seal(b"probe", PASS).unwrap();
+        let (_, key) = crate::sealed::open_keyed(&raw, PASS).unwrap();
+        if crate::unlock_cache::keep(&raw, &key).is_some() {
+            assert!(kept(&limited, None));
+        }
+    }
 
     /// QW2-022: a sealed file that does not open is E303 naming the file and where the
     /// passphrase came from (it was an E204 naming neither), and the first variable given wins.

@@ -1,6 +1,7 @@
 //! A repository's web address, pasted where `owner/name` goes: `dg repo clone <link>`.
 
 use forge_core::network::Network;
+use forge_core::rules::v2::normalize_repo_name;
 
 /// The web app and the plain-git gateway of each network that has them.
 const HOSTS: [(&str, Network); 4] = [
@@ -54,6 +55,8 @@ pub struct WebRepo {
     pub repo: String,
     /// The network its site shows.
     pub network: Network,
+    /// The repository's id, when the address carries it (`?repo=`).
+    pub pin: Option<String>,
 }
 
 /// What a repository argument is, as a web address.
@@ -93,6 +96,7 @@ pub fn read(arg: &str) -> Link {
         Some((owner, name)) => Link::Repo(WebRepo {
             repo: format!("{owner}/{name}"),
             network: network.clone(),
+            pin: param(&url, "repo").filter(|id| forge_core::resolve::looks_like_identity_id(id)),
         }),
         None => Link::NoRepo,
     }
@@ -105,12 +109,7 @@ fn owner_and_name(url: &reqwest::Url) -> Option<(String, String)> {
         .map(decode)
         .collect::<Option<_>>()?;
     let (owner, name) = if segments.first().is_some_and(|s| s == "repo") {
-        let param = |key: &str| {
-            url.query_pairs()
-                .find(|(k, _)| k == key)
-                .map(|(_, v)| v.into_owned())
-        };
-        (param("owner")?, param("name")?)
+        (param(url, "owner")?, param(url, "name")?)
     } else {
         let [owner, name, ..] = segments.as_slice() else {
             return None;
@@ -120,9 +119,16 @@ fn owner_and_name(url: &reqwest::Url) -> Option<(String, String)> {
         }
         (owner.clone(), name.clone())
     };
-    let name = name.strip_suffix(".git").unwrap_or(&name).to_string();
-    let usable = |s: &str| !s.is_empty() && !s.contains('/');
-    (usable(&owner) && usable(&name)).then_some((owner, name))
+    // Only what a repository can be called: a link hides what its percent-escapes spell.
+    let name = normalize_repo_name(name.strip_suffix(".git").unwrap_or(&name))?;
+    let owner_like = |c: char| c.is_ascii_alphanumeric() || "@.-_".contains(c);
+    (!owner.is_empty() && owner.chars().all(owner_like)).then_some((owner, name))
+}
+
+fn param(url: &reqwest::Url, key: &str) -> Option<String> {
+    url.query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
 }
 
 /// A path segment, percent-decoded (through the URL parser's own form decoding, where a literal
@@ -181,6 +187,21 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_pins_the_repository_keeps_its_id() {
+        let pin = |link: &str| match read(link) {
+            Link::Repo(r) => r.pin,
+            other => panic!("{link}: {other:?}"),
+        };
+        let page = "https://forge.dashhq.org/alice/project";
+        assert_eq!(
+            pin(&format!("{page}/issues?repo={ID}")).as_deref(),
+            Some(ID)
+        );
+        assert_eq!(pin(&format!("{page}?repo=--upload-pack")), None);
+        assert_eq!(pin(page), None);
+    }
+
+    #[test]
     fn other_pages_other_sites_and_plain_references_are_told_apart() {
         for page in [
             "https://forge.dashhq.org/",
@@ -189,6 +210,9 @@ mod tests {
             "https://forge.dashhq.org/alice",
             "https://forge.dashhq.org/repo/?owner=alice&repo=F6Ng8J",
             "https://forge.dashhq.org/alice/%2E%2E%2Fx",
+            "https://forge.dashhq.org/alice/%2D%2Dconfig%3Da.b%3Dc",
+            "https://forge.dashhq.org/alice/x%1B%5B2J",
+            "https://forge.dashhq.org/al%0Aice/project",
         ] {
             assert_eq!(read(page), Link::NoRepo, "{page}");
         }
