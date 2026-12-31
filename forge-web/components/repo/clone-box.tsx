@@ -52,8 +52,8 @@ const CLONE_WAYS: readonly { readonly key: CloneWay; readonly label: string }[] 
   { key: 'git', label: 'Plain git' },
 ]
 
-/** `folded`: starts as its one-line header, which opens it (phones). */
-export function CloneBox({ home, addr, selected, folded = false }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef; folded?: boolean }): JSX.Element {
+/** `folded`: starts as its one-line header, which opens it (phones). `highlight`: Copy is the page's main action. */
+export function CloneBox({ home, addr, selected, folded = false, highlight = false }: { home: RepoHome; addr: RepoAddress; selected: SelectedRef; folded?: boolean; highlight?: boolean }): JSX.Element {
   const cmd = repoCommands(addr.owner, addr.name)
   const [installing, setInstalling] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -122,14 +122,14 @@ export function CloneBox({ home, addr, selected, folded = false }: { home: RepoH
           </div>
         ) : null}
         <div {...panel('dash')}>
-          <CommandBox text={cmd.gitClone} what="git clone command" />
+          <CommandBox text={cmd.gitClone} what="git clone command" highlight={highlight} />
           <p className="mt-1.5 text-[12px] text-anvil-600 dark:text-anvil-300">
             {gateway !== null ? 'Verified from Dash Platform, no server. ' : null}Needs git-remote-dash · {install}
           </p>
         </div>
         {gateway !== null ? (
           <div {...panel('git')}>
-            <GatewayRow key={home.repo.repoId} gateway={gateway} home={home} addr={addr} />
+            <GatewayRow key={home.repo.repoId} gateway={gateway} home={home} addr={addr} highlight={highlight} />
           </div>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -167,9 +167,10 @@ export function CloneBox({ home, addr, selected, folded = false }: { home: RepoH
 
 /**
  * A command on one line that scrolls sideways rather than wrapping mid-id, with a Copy button
- * that says when it copied. `what` completes the button's name for screen readers.
+ * that says when it copied. `what` completes the button's name for screen readers; `highlight`
+ * makes Copy the page's main action.
  */
-export function CommandBox({ text, what, compact = false }: { text: string; what: string; compact?: boolean }): JSX.Element {
+export function CommandBox({ text, what, compact = false, highlight = false }: { text: string; what: string; compact?: boolean; highlight?: boolean }): JSX.Element {
   const [copied, copy] = useCopy(text)
   return (
     <span
@@ -191,11 +192,14 @@ export function CommandBox({ text, what, compact = false }: { text: string; what
         type="button"
         onClick={() => void copy()}
         className={cn(
-          'inline-flex shrink-0 items-center gap-1 border-l border-anvil-300 bg-white px-2 font-medium text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 coarse:min-h-11 coarse:px-3 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50',
+          'inline-flex shrink-0 items-center gap-1 px-2 font-medium coarse:min-h-11 coarse:px-3',
+          highlight
+            ? 'bg-forge-700 text-white hover:bg-forge-800'
+            : 'border-l border-anvil-300 bg-white text-anvil-700 hover:bg-anvil-100 hover:text-anvil-900 dark:border-anvil-700 dark:bg-anvil-900 dark:text-anvil-200 dark:hover:bg-anvil-800 dark:hover:text-anvil-50',
           compact ? 'text-[11px]' : 'text-[12px]',
         )}
       >
-        {copied ? <Check className="h-3.5 w-3.5 text-verify-700 dark:text-verify-400" aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
+        {copied ? <Check className={cn('h-3.5 w-3.5', !highlight && 'text-verify-700 dark:text-verify-400')} aria-hidden /> : <Copy className="h-3.5 w-3.5" aria-hidden />}
         {copied ? 'Copied!' : 'Copy'}
         {copied ? null : <span className="sr-only"> {what}</span>}
       </button>
@@ -228,7 +232,7 @@ const short = (oid: string | null): string => (oid === null ? '-' : oid.slice(0,
  * The HTTPS clone URL of the build's gateway, and "verify": the gateway's served refs and
  * manifest against the refs this page proved. A gateway that is down only fails the check.
  */
-export function GatewayRow({ gateway, home, addr }: { gateway: GatewayConfig; home: RepoHome; addr: RepoAddress }): JSX.Element {
+export function GatewayRow({ gateway, home, addr, highlight = false }: { gateway: GatewayConfig; home: RepoHome; addr: RepoAddress; highlight?: boolean }): JSX.Element {
   const url = gatewayCloneUrl(gateway, addr.owner, addr.name)
   const [state, setState] = useState<VerifyState>({ kind: 'idle' })
   const verify = async (): Promise<void> => {
@@ -254,7 +258,7 @@ export function GatewayRow({ gateway, home, addr }: { gateway: GatewayConfig; ho
   }
   return (
     <div data-testid="gateway-clone">
-      <CommandBox text={`git clone ${url}`} what="HTTPS clone command" />
+      <CommandBox text={`git clone ${url}`} what="HTTPS clone command" highlight={highlight} />
       <p className="mt-1.5 text-[12px] text-anvil-600 dark:text-anvil-300">
         Read-only copy on {gateway.label} (centralized) ·{' '}
         <button type="button" onClick={() => void verify()} disabled={state.kind === 'checking'} className={HELP_LINK} data-testid="gateway-verify">

@@ -647,9 +647,11 @@ export function collapsed(lines: readonly ResultLine[]): ResultLine[] {
   return out
 }
 
-function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress; linkRef: string }): JSX.Element {
+export function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress; linkRef: string }): JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const href = (line?: number): string => `${repoHref('/repo/blob', addr, { path: file.path, ...(linkRef ? { ref: linkRef } : {}) })}${line ? `#L${line}` : ''}`
+  // The file opens at its first match; a match on the path alone has no line.
+  const firstMatch = file.lines.find((l) => l.ranges.length > 0)?.n
   // Collapsed: up to the first few matching lines, and the line of context after the last of them.
   const shown = runs(expanded ? file.lines : collapsed(file.lines))
   const shownMatches = shown.flat().filter((l) => l.ranges.length > 0).length
@@ -658,7 +660,7 @@ function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress;
     <article className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800" data-testid="code-search-hit">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-anvil-200 bg-anvil-50 px-3 py-2 dark:border-anvil-800 dark:bg-anvil-900">
         <h3 className="min-w-0 flex-1 break-all font-mono text-dense">
-          <Link href={href()} className="hover:text-forge-800 hover:underline dark:hover:text-forge-400">
+          <Link href={href(firstMatch)} className="hover:text-forge-800 hover:underline dark:hover:text-forge-400">
             <Marked text={file.path} ranges={file.pathRanges} />
           </Link>
         </h3>
@@ -667,7 +669,7 @@ function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress;
       </header>
       {shown.length > 0 ? (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse font-mono text-[12px] leading-5">
+          <table className="w-full border-collapse font-mono text-[12px] leading-5" data-tap-exempt>
             <tbody>
               {shown.map((run, i) => (
                 <Fragment key={run[0]?.n ?? i}>
@@ -677,16 +679,19 @@ function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress;
                     </tr>
                   ) : null}
                   {run.map((l) => (
-                    <tr key={l.n} className={l.ranges.length > 0 ? '' : 'text-anvil-500 dark:text-anvil-400'}>
+                    <tr key={l.n} className={cn('hover:bg-anvil-50 dark:hover:bg-anvil-850', l.ranges.length === 0 && 'text-anvil-500 dark:text-anvil-400')}>
                       <td className="w-px select-none whitespace-nowrap px-3 text-right align-top">
                         <Link href={href(l.n)} className="text-anvil-500 hover:text-forge-800 dark:text-anvil-400 dark:hover:text-forge-400" aria-label={`Line ${l.n}`}>
                           {l.n}
                         </Link>
                       </td>
-                      <td className="whitespace-pre pr-3 text-anvil-800 dark:text-anvil-100">
-                        {l.clippedStart ? <span aria-hidden>…</span> : null}
-                        <Marked text={l.text} ranges={l.ranges} />
-                        {l.clippedEnd ? <span aria-hidden>…</span> : null}
+                      <td className="whitespace-pre text-anvil-800 dark:text-anvil-100">
+                        {/* The whole line opens the file there; the keyboard has the line number's link. */}
+                        <Link href={href(l.n)} tabIndex={-1} className="block min-h-5 pr-3" data-testid="code-search-line">
+                          {l.clippedStart ? <span aria-hidden>…</span> : null}
+                          <Marked text={l.text} ranges={l.ranges} />
+                          {l.clippedEnd ? <span aria-hidden>…</span> : null}
+                        </Link>
                       </td>
                     </tr>
                   ))}
@@ -708,7 +713,7 @@ function FileHit({ file, addr, linkRef }: { file: FileResult; addr: RepoAddress;
             </Button>
           )}
           {expanded && file.matchLines > file.lines.filter((l) => l.ranges.length > 0).length ? (
-            <Link href={href()} className={cn('ml-2 text-[12px] text-forge-700 hover:underline dark:text-forge-400')}>
+            <Link href={href(firstMatch)} className={cn('ml-2 text-[12px] text-forge-700 hover:underline dark:text-forge-400')}>
               Open the file for every match
             </Link>
           ) : null}

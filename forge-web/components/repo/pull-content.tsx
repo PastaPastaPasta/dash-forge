@@ -2866,12 +2866,21 @@ function TabButton({
       data-testid={`pr-tab-${id}`}
       onClick={() => onSelect(id)}
       className={cn(
-        '-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-dense font-medium coarse:min-h-11',
+        '-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-2 py-2 text-dense font-medium sm:px-3 coarse:min-h-11',
         on ? 'border-forge-600 text-anvil-900 dark:text-anvil-50' : 'border-transparent text-anvil-600 hover:text-anvil-900 dark:text-anvil-400 dark:hover:text-anvil-100',
       )}
     >
-      {icon}
-      {label}
+      <span className="hidden sm:inline">{icon}</span>
+      {/* "Files" on a phone, so the diff's tab is on the screen beside the others. */}
+      <span>
+        {label === 'Files changed' ? (
+          <>
+            Files<span className="max-sm:sr-only"> changed</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
       <span className="rounded-full bg-anvil-100 px-1.5 text-[11px] text-anvil-700 dark:bg-anvil-800 dark:text-anvil-300" data-testid={`pr-tab-${id}-count`}>
         {count === null ? '…' : count === 'many' ? `${WALK_COMMIT_CAP.toLocaleString('en-US')}+` : count}
       </span>

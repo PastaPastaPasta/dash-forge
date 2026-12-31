@@ -71,7 +71,8 @@ export function RepoRail({
       <TrustPanel report={report} />
       {(isPrivate && role === null) || (!wide && onPhones === 'verification') ? null : (
         <>
-          {clone && hasCode(home) ? <CloneBox home={home} addr={addr} selected={selected} /> : null}
+          {/* Cloning is a visitor's next step on the repo home; a member pushes from a clone they have. */}
+          {clone && hasCode(home) ? <CloneBox home={home} addr={addr} selected={selected} highlight={onPhones === 'all' && role === null} /> : null}
           <About home={home} addr={addr} selected={selected} />
           <Members repo={home.repo} />
           {/* A release needs a tag: a repo with nothing pushed has none. */}

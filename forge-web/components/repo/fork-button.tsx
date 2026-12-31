@@ -74,7 +74,7 @@ export interface ForkDefaults {
 /** Where a finished fork goes: its home, or (`then`) a page of the fork, e.g. a file's editor. */
 export type ForkThen = (fork: { readonly owner: string; readonly name: string }) => string
 
-/** `primary` (the default) styles it as the page's main action: for visitors on the repo's front page, not for its own members, nor on a page with an action of its own. */
+/** `primary` (the default) styles it as the page's main action: where forking is the next step, not in the repo's header. */
 export function ForkButton({ parent, defaults, primary = true }: { parent: RepoRef; defaults: ForkDefaults; primary?: boolean }): JSX.Element {
   const { identity } = useAuth()
   const guard = useWriteGuard()
