@@ -17,7 +17,11 @@
     "network": {
       "type": "string"
     },
-    "gitConfig": {}
+    "gitConfig": {},
+    "empty": {
+      "type": "boolean",
+      "description": "Whether the repository has no commits yet; the clone is then on its default branch."
+    }
   },
   "required": [
     "schemaVersion",

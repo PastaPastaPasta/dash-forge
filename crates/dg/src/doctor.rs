@@ -729,12 +729,10 @@ fn check_config_dir() -> Check {
         .map(|p| p.display().to_string())
         .unwrap_or_default();
     match mode_of(&dir) {
-        None => Check::warn(
+        None => Check::ok(
             "config dir",
-            format!("{} does not exist yet", dir.display()),
-            format!("mkdir -p -m 700 {}", dir.display()),
-        )
-        .auto(AutoFix::PrivateDir(dir)),
+            format!("{}, made when you sign in", dir.display()),
+        ),
         Some(m) if m & 0o077 != 0 => Check::warn(
             "config dir",
             format!(

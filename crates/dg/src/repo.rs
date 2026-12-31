@@ -39,7 +39,7 @@ const STAR_VISIBLE_DELAY: std::time::Duration = std::time::Duration::from_millis
 pub async fn run(ctx: &Ctx, cmd: &RepoCommand) -> Result<()> {
     match cmd {
         RepoCommand::Create(args) => crate::publish::create(ctx, args).await,
-        RepoCommand::Clone { repo, dir } => clone(ctx, repo, dir.as_deref()),
+        RepoCommand::Clone { repo, dir } => clone(ctx, repo, dir.as_deref()).await,
         RepoCommand::Fork {
             repo,
             name,
@@ -113,7 +113,7 @@ pub async fn run(ctx: &Ctx, cmd: &RepoCommand) -> Result<()> {
 /// `git clone dash://<owner>/<name> [<dir>]` on `dg`'s network, then pin that network in the
 /// clone's git config, so `cd <dir> && git push` works in any shell (L-21). The helper does
 /// the cloning; its progress and errors go to the terminal as with a plain `git clone`.
-fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
+async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     let repo_ref = RepoRef::parse(repo)?;
     let Some(owner) = &repo_ref.owner else {
         return Err(crate::errors::usage(
@@ -137,7 +137,10 @@ fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     }
     let (_report_dir, report) = Report::new()?;
     let mut cmd = crate::git::dash_env(ctx).git_command()?;
-    cmd.arg("clone")
+    // an empty clone is put on the repository's branch below: git's own advice about naming
+    // it would only add noise
+    cmd.args(["-c", "advice.defaultBranchName=false"])
+        .arg("clone")
         .arg(&url)
         .arg(dest)
         .envs(report.env())
@@ -185,6 +188,11 @@ fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
             ctx.network().git_config_command("")
         ))
     })?;
+    let first_branch = if crate::git::git_ok(dest, &["rev-parse", "--verify", "-q", "HEAD"]) {
+        None
+    } else {
+        Some(start_on_default_branch(ctx, repo, dest).await)
+    };
     let (shown, network) = (dest.display(), ctx.network_label());
     ctx.emit(
         json!({
@@ -192,6 +200,7 @@ fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
             "directory": shown.to_string(),
             "network": network,
             "gitConfig": pinned,
+            "empty": first_branch.is_some(),
         }),
         || {
             println!("✓ cloned {url} into {shown} ({network})");
@@ -201,8 +210,76 @@ fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
                     pinned.join(", ")
                 );
             }
+            println!(
+                "{}",
+                clone_next(&shown.to_string(), first_branch.as_deref())
+            );
         },
     );
+    Ok(())
+}
+
+/// The last line of a clone: where to go, and for an empty repository how to fill it.
+fn clone_next(dir: &str, first_branch: Option<&str>) -> String {
+    match first_branch {
+        None => format!("next: cd {dir}"),
+        Some(branch) => format!(
+            "next: cd {dir}, commit something, then `git push -u origin {branch}` (the repository is empty)"
+        ),
+    }
+}
+
+/// Put the empty clone at `dest` on the repository's default branch, so the first push lands
+/// there rather than on whatever branch this computer's git starts with. Returns the branch the
+/// clone is on. The clone stands as git made it when the branch cannot be read.
+async fn start_on_default_branch(ctx: &Ctx, repo: &str, dest: &Path) -> String {
+    let made = crate::git::current_branch(dest).unwrap_or_else(|| "HEAD".to_string());
+    let Ok(reader) = crate::common::Reader::open_unsealed(ctx, repo).await else {
+        return made;
+    };
+    // a private repository's branch is sealed: its usual name, with no second passphrase prompt
+    let wanted = reader
+        .service()
+        .read_default_branch(&reader.repo)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| forge_core::repo::DEFAULT_BRANCH.to_string());
+    if use_first_branch(dest, &made, &wanted).is_ok() {
+        wanted
+    } else {
+        made
+    }
+}
+
+/// Move a clone with no commits from branch `made` to `wanted`, tracking origin's.
+fn use_first_branch(dest: &Path, made: &str, wanted: &str) -> Result<()> {
+    let full = crate::git::full_ref(wanted);
+    crate::git::require_branch_ref(&full)?;
+    if made == wanted {
+        return Ok(());
+    }
+    let git = |args: &[&str]| crate::git::git(dest, args, &[]);
+    git(&["symbolic-ref", "HEAD", &full])?;
+    git(&[
+        "config",
+        "--local",
+        &format!("branch.{wanted}.remote"),
+        "origin",
+    ])?;
+    git(&[
+        "config",
+        "--local",
+        &format!("branch.{wanted}.merge"),
+        &full,
+    ])?;
+    // git tracked the branch it made up; absent on older versions
+    let _ = git(&[
+        "config",
+        "--local",
+        "--remove-section",
+        &format!("branch.{made}"),
+    ]);
     Ok(())
 }
 
@@ -479,6 +556,35 @@ pub(crate) fn fork_body(
     })
 }
 
+/// The remote a fork made inside its parent's clone gets there.
+const FORK_REMOTE: &str = "fork";
+
+/// Add the fork at `url` to the clone at `dir` as the remote [`FORK_REMOTE`]; `None` when the
+/// clone already uses that name for another address, which is left alone.
+fn add_fork_remote(dir: &Path, url: &str) -> Option<&'static str> {
+    if let Some(taken) = crate::git::config_get(dir, &format!("remote.{FORK_REMOTE}.url")) {
+        return (taken == url).then_some(FORK_REMOTE);
+    }
+    crate::git::git(dir, &["remote", "add", FORK_REMOTE, url], &[])
+        .ok()
+        .map(|_| FORK_REMOTE)
+}
+
+/// How to propose a change from the new fork, ready to paste.
+fn fork_next(parent: &str, url: &str, remote: Option<&str>) -> String {
+    let (to, note, create) = match remote {
+        Some(r) => (
+            r,
+            format!("  remote `{r}` added to this clone\n"),
+            "dg pr create".to_string(),
+        ),
+        None => (url, String::new(), format!("dg pr create {parent}")),
+    };
+    format!(
+        "{note}  next:    commit on a branch, then:\n             git push -u {to} <branch>\n             {create}"
+    )
+}
+
 /// Print (or `--json`-emit) a finished fork; an incomplete one is E503.
 fn report_fork(
     ctx: &Ctx,
@@ -529,6 +635,10 @@ fn report_fork(
             body,
         ));
     }
+    let in_clone = crate::infer::repo_from_clone() || crate::storage::dash_remote_is(parent, "");
+    let remote = in_clone
+        .then(|| add_fork_remote(Path::new("."), &fork.remote_url()))
+        .flatten();
     ctx.emit(
         body,
         || {
@@ -547,11 +657,7 @@ fn report_fork(
             println!("  refs:    {} copied", result.refs_written.len());
             println!("  remote:  {}", fork.remote_url());
             println!("  cost:    {}", cost_line(result.cost_credits, price));
-            println!(
-                "  next:    push a branch to {}, then `dg pr create {}`",
-                fork.remote_url(),
-                parent.display()
-            );
+            println!("{}", fork_next(&parent.display(), &fork.remote_url(), remote));
         },
     );
     Ok(())
@@ -1332,6 +1438,86 @@ async fn backend_set(ctx: &Ctx, repo: &str, mode: u8, label: &str) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn empty_clone(branch: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| crate::git::git(dir.path(), args, &[]).unwrap();
+        git(&["init", "-q", "-b", branch]);
+        git(&["remote", "add", "origin", "dash://o/r"]);
+        git(&["config", &format!("branch.{branch}.remote"), "origin"]);
+        git(&[
+            "config",
+            &format!("branch.{branch}.merge"),
+            &format!("refs/heads/{branch}"),
+        ]);
+        dir
+    }
+
+    /// An empty clone starts on the repository's default branch, tracking it, whatever this
+    /// computer's git would have named the first one.
+    #[test]
+    fn an_empty_clone_starts_on_the_repositorys_branch() {
+        let dir = empty_clone("master");
+        let get = |k: &str| crate::git::config_get(dir.path(), k);
+        use_first_branch(dir.path(), "master", "work/main").unwrap();
+        assert_eq!(
+            crate::git::current_branch(dir.path()).as_deref(),
+            Some("work/main")
+        );
+        assert_eq!(
+            get("branch.work/main.merge").as_deref(),
+            Some("refs/heads/work/main")
+        );
+        assert_eq!(get("branch.work/main.remote").as_deref(), Some("origin"));
+        assert_eq!(get("branch.master.merge"), None);
+        // the same branch, or one git cannot hold, changes nothing
+        use_first_branch(dir.path(), "work/main", "work/main").unwrap();
+        assert!(use_first_branch(dir.path(), "work/main", "-bad..name").is_err());
+        assert_eq!(
+            crate::git::current_branch(dir.path()).as_deref(),
+            Some("work/main")
+        );
+    }
+
+    #[test]
+    fn a_clone_says_what_to_do_next() {
+        assert_eq!(clone_next("r", None), "next: cd r");
+        let empty = clone_next("r", Some("main"));
+        assert!(empty.contains("`git push -u origin main`"), "{empty}");
+    }
+
+    /// A fork made in its parent's clone becomes the remote `fork` there, unless the name is taken.
+    #[test]
+    fn a_fork_becomes_a_remote_of_its_parents_clone() {
+        let dir = empty_clone("main");
+        let url = "dash://me/r";
+        assert_eq!(add_fork_remote(dir.path(), url), Some("fork"));
+        assert_eq!(
+            crate::git::config_get(dir.path(), "remote.fork.url").as_deref(),
+            Some(url)
+        );
+        assert_eq!(add_fork_remote(dir.path(), url), Some("fork"));
+        assert_eq!(add_fork_remote(dir.path(), "dash://me/other"), None);
+        assert_eq!(
+            crate::git::config_get(dir.path(), "remote.fork.url").as_deref(),
+            Some(url)
+        );
+    }
+
+    #[test]
+    fn a_fork_gives_the_commands_that_propose_a_change() {
+        let here = fork_next("alice/r", "dash://me/r", Some("fork"));
+        assert!(
+            here.contains("git push -u fork <branch>\n") && here.ends_with("  dg pr create"),
+            "{here}"
+        );
+        let elsewhere = fork_next("alice/r", "dash://me/r", None);
+        assert!(
+            elsewhere.contains("git push -u dash://me/r <branch>\n")
+                && elsewhere.ends_with("  dg pr create alice/r"),
+            "{elsewhere}"
+        );
+    }
 
     /// ECON-02: a delete gives back part of the storage fee, so no prompt says "refunded" alone.
     #[test]

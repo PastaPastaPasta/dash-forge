@@ -968,6 +968,10 @@ async fn login_source(
     Ok(master)
 }
 
+/// What to do once signed in, the last line of a sign-in.
+pub(crate) const NEXT: &str =
+    "next: `dg init` publishes the git repository you are in; `dg repo clone <owner>/<name>` clones one";
+
 /// Import an identity once: register a limited key signed by its master key and store only
 /// that key and the identity's encryption keys (or, with `--full-key`, the whole identity).
 #[allow(clippy::too_many_lines)]
@@ -1125,6 +1129,7 @@ async fn login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
             if key_id.is_some() {
                 println!("  {}", master_key_note(args.mnemonic));
             }
+            println!("  {NEXT}");
         },
     );
     Ok(())

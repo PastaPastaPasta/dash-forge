@@ -435,6 +435,9 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
         None => svc.read_refs(handle).await?,
     };
     require_base_branch(handle, &base, &target_refs, "pull request not created")?;
+    if source.id() == handle.id() && head_ref == base {
+        return Err(from_its_own_base(&head_ref, &s.repo.display()).into());
+    }
     let members_ref = |name: &str| {
         fold.as_deref()
             .and_then(|f| f.get(name))
@@ -669,6 +672,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
         _ => Vec::new(),
     };
     let spent = s.spent_since(before).await;
+    let link = crate::common::thread_link(ctx, handle, "pull", created.number.into());
     ctx.emit(
         json!({
             "status": "created",
@@ -685,6 +689,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             "audience": crate::audience::json(audience),
             "draftTransitionId": created.draft_transition,
             "resumed": created.resumed,
+            "url": link,
             "codeOwners": owner_plan.as_ref().map(|p| json!({
                 "file": p.file,
                 "requested": requested,
@@ -706,6 +711,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
                 handle.display(),
                 cost_line(spent, price)
             );
+            crate::common::print_link(link.as_deref());
             let ok = requested.iter().filter(|r| r["requested"] == true).count();
             if ok > 0 {
                 println!(
@@ -852,6 +858,23 @@ struct PrHead {
     ref_name: String,
     /// The commit the PR names (hex).
     oid: String,
+}
+
+/// The refusal of a PR from a branch into itself (`dg pr create` on the default branch): it
+/// would change nothing, and cannot be deleted.
+fn from_its_own_base(head_ref: &str, repo: &str) -> UserError {
+    let branch = safe(short_branch_name(head_ref));
+    UserError::new(
+        codes::USAGE,
+        format!("pull request not created: {branch} is the branch it would go into"),
+    )
+    .cause(format!(
+        "a pull request goes from one branch of {repo} (or of a fork) into another"
+    ))
+    .fix("put your commits on a branch and push it: `git switch -c <branch>`, `git push -u origin <branch>`, then `dg pr create`")
+    .fix("not a writer there? run `dg repo fork` in this clone, and push the branch to `fork` instead of `origin`")
+    .fix("or name the branches: `--head <branch>`, `--base <branch>`")
+    .note("nothing was written")
 }
 
 /// Refuse a PR base that is not a branch of `target` (never pushed, a typo, or deleted): a
@@ -2875,6 +2898,12 @@ async fn merge(ctx: &Ctx, a: &crate::PrMergeArgs) -> Result<()> {
             println!("✓ merged PR #{number} ({})", short(&merge_oid));
         }
         println!("  cost: {}", cost_line(spent, price));
+        if merged && crate::infer::repo_from_clone() {
+            println!(
+                "  next: `git pull` on {} brings the merge into this clone",
+                safe(short_branch_name(&view.merge_base.ref_name))
+            );
+        }
     });
     Ok(())
 }
@@ -5196,6 +5225,15 @@ fn uncounted_role(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// `dg pr create` on the default branch is refused with the way to a branch of its own.
+    #[test]
+    fn a_pull_request_into_its_own_branch_is_refused() {
+        let e = super::from_its_own_base("refs/heads/main", "o/r");
+        assert_eq!((e.code, e.exit_code()), ("E201", 2));
+        assert!(e.message.ends_with("main is the branch it would go into"));
+        assert!(e.fix[0].contains("git switch -c <branch>"), "{:?}", e.fix);
+    }
+
     use super::*;
 
     pub(crate) fn view_with(base: &str, head: &str) -> PatchView {

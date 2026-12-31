@@ -35,6 +35,13 @@
     "resumed": {
       "type": "boolean"
     },
+    "url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Its web page; null in a private repository."
+    },
     "cost": {
       "$ref": "common.schema.json#/$defs/cost"
     }

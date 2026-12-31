@@ -1010,6 +1010,7 @@ pub(crate) async fn login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
                 );
             }
             println!("  renew: {RENEW}; disconnect Dash Forge in your wallet to disable the key");
+            println!("  {}", super::NEXT);
         },
     );
     Ok(())

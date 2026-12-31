@@ -62,7 +62,7 @@ dg --version
 dg doctor
 ```
 
-`dg doctor` checks the toolchain, your identity, the network, the contracts, your storage profiles and your git config. On a fresh install it warns (`!`) that no identity is configured and no network is chosen yet, and exits 0: nothing is broken. `dg auth new` in the next step fixes both.
+`dg doctor` checks the toolchain, your identity, the network, the contracts, your storage profiles and your git config. On a fresh install it warns (`!`) that no identity is configured, and exits 0: nothing is broken. Signing in, in the next step, fixes that. `dg` on its own lists the first steps.
 
 ---
 
@@ -266,12 +266,12 @@ Without git-remote-dash, a public repository also clones with plain git from das
 
 The repository page's **Clone** box shows this command, with the network filled in.
 
-Or start from an empty clone. `dg repo clone` runs `git clone` and records the network in the clone:
+Or start from an empty clone. `dg repo clone` runs `git clone`, records the network in the clone and puts an empty one on the repository's default branch:
 
 ```sh
 dg repo clone <your identity id>/my-project
 cd my-project
-git switch -c main                  # an empty clone has no branch yet
+git switch -C main                  # needed after a plain git clone, or with dg v0.3.2
 echo "# my-project" > README.md
 git add README.md && git commit -m "first commit"
 git push -u origin main
