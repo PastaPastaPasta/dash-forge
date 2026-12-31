@@ -1184,7 +1184,7 @@ mod tests {
             writes_key_out(&Cli::try_parse_from(cmd).unwrap().command)
         };
         assert!(asks(&["dg", "auth", "export", "-o", "key.json"]));
-        assert!(asks(&["dg", "repo", "keys", "export", "alice/project"]));
+        assert!(asks(&["dg", "repo", "keys", "export", "a/b", "-o", "key"]));
         assert!(!asks(&["dg", "auth", "status"]));
         assert!(!asks(&["dg", "auth", "lock"]));
     }
