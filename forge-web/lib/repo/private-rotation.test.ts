@@ -337,6 +337,28 @@ describe('a member removed while the wraps go out (RC1 R-13, 40120 on memberId)'
   })
 })
 
+describe('a role change that stopped after the old role went', () => {
+  const left = (who: Uint8Array): void => void (members = members.filter((m) => m.identity !== b58(who)))
+
+  it('is finished by adding them back: they already hold the key, so nothing rotates', async () => {
+    left(BOB)
+    expect((await aliceSession()).resolution.writeEpoch).toBeNull()
+    await addPrivateMember(ctx, b58(BOB), 'triage', 'finish-bob')
+    const s = await aliceSession()
+    expect([s.resolution.currentEpoch, s.resolution.writeEpoch]).toEqual([0, 0])
+    expect(members.find((m) => m.identity === b58(BOB))?.role).toBe('triage')
+  })
+
+  it('still needs Repair first for anyone else, and for a bot, which holds no key', async () => {
+    left(BOB)
+    await expect(addPrivateMember(ctx, b58(id(0x25)), 'writer', 'add-dan')).rejects.toThrow(/no longer a member still has the current key; run Repair/)
+    await expect(precheckAdd(ctx, b58(BOB), 'bot')).rejects.toThrow(/run Repair/)
+    left(CAROL)
+    await expect(addPrivateMember(ctx, b58(BOB), 'triage', 'finish-bob')).rejects.toThrow(/run Repair/)
+    expect(members.map((m) => m.identity)).toEqual([b58(ALICE)])
+  })
+})
+
 describe('the member list still changing is reported for what was already written', () => {
   it('an add says the member was added when only their key share was refused', async () => {
     // A first add counts the member-list reads of a whole add; the last one is the settle check.

@@ -1138,7 +1138,7 @@ export async function addPrivateMember(c: PrivateWriteContext, memberId: string,
  */
 export async function precheckAdd(c: PrivateWriteContext, memberId: string, role: Role): Promise<void> {
   await withFreshSession(c, async (s) => {
-    requireWriteEpoch(s)
+    if (!holdsMembersKey(role) || !joinsWithKey(s, memberId)) requireWriteEpoch(s)
     if (role !== 'maintainer' || isMaintainer(s, memberId)) return
     // Their configs count again: one for an epoch that exists must change nothing, and one above
     // the current epoch would become the anchor once the epochs below it exist.
@@ -1162,12 +1162,26 @@ export interface AddOutcome {
   readonly shared: boolean
 }
 
-/** The epoch a key can be handed out under; refuses a burned or unreadable current epoch. */
+/**
+ * Whether `memberId` alone, no member now, still holds the current key (a role change stopped after
+ * the old role went): adding them back is what makes the epoch writable again, with no rotation.
+ */
+function joinsWithKey(session: PrivateSession, memberId: string): boolean {
+  const r = session.resolution
+  if (r.currentEpoch === null || !r.keys.has(r.currentEpoch) || currentBurned(r)) return false
+  const outside = r.repair?.nonMembers ?? []
+  return outside.length === 1 && bytesEqual(outside[0]!, decodeIdentifier(memberId))
+}
+
+/** The epoch a key can be handed out under; refuses a burned, exposed or unreadable current epoch. */
 function requireWriteEpoch(session: PrivateSession): number {
   const r = session.resolution
   if (r.writeEpoch !== null) return r.writeEpoch
   if (currentBurned(r)) {
     throw new PrivateMembersError(`key epoch ${r.currentEpoch} is closed; run Repair on the repo page to rotate the key first`, 'E310')
+  }
+  if (r.currentEpoch !== null && r.keys.has(r.currentEpoch)) {
+    throw new PrivateMembersError('someone who is no longer a member still has the current key; run Repair on the repo page to rotate the key first', 'E310')
   }
   throw new PrivateMembersError("you can't read the current key, so you can't hand it out", 'E310')
 }
