@@ -128,11 +128,11 @@ describe('someone added, then removed elsewhere', () => {
     expect(await readPendingInvites(sdk, 'testnet', 'ME', [repo('A')], marks, NOW)).toEqual([])
   })
 
-  it('is told by their copy of a private repo key, and asks again only by agreeing again', async () => {
-    chain.consents = { A: [{ identity: 'X', createdAt: NOW - 10 }], B: [{ identity: 'X', createdAt: NOW - 10 }] }
+  it('is told by their copy of the members key, public repos included, and asks again only by agreeing again', async () => {
+    chain.consents = { A: [{ identity: 'X', createdAt: NOW - 10 }], B: [{ identity: 'X', createdAt: NOW - 10 }, { identity: 'Y', createdAt: NOW - 10 }] }
     chain.held = ['X']
     const rows = await readPendingInvites(sdk, 'testnet', 'ME', [repo('A', { visibility: 'private' }), repo('B')], {}, NOW)
-    expect(rows.map((r) => r.repo.key)).toEqual(['B'])
+    expect(rows.map((r) => [r.repo.key, r.identity])).toEqual([['B', 'Y']])
     chain.consents = { A: [{ identity: 'X', createdAt: NOW + 5 }] }
     chain.held = []
     resetInviteCache()

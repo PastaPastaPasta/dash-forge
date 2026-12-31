@@ -59,6 +59,9 @@ interface UiState {
   readonly signInPending: boolean
   requestSignIn: () => void
   clearSignInRequest: () => void
+  /** The page asks to sign in (or unlock) for something of its own: that is the one highlighted button. */
+  readonly pageSignIn: boolean
+  setPageSignIn: (on: boolean) => void
   readonly topUp: TopUpReason | null
   openTopUp: (reason?: TopUpReason) => void
   closeTopUp: () => void
@@ -86,6 +89,8 @@ export const useUiStore = create<UiState>((set) => ({
   signInPending: false,
   requestSignIn: () => set({ signInPending: true }),
   clearSignInRequest: () => set({ signInPending: false }),
+  pageSignIn: false,
+  setPageSignIn: (on) => set({ pageSignIn: on }),
   topUp: null,
   openTopUp: (reason = { blocker: 'balance', proactive: true }) => set({ topUp: reason }),
   closeTopUp: () => set({ topUp: null }),

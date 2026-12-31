@@ -9,8 +9,8 @@
  * in the inbox's IndexedDB store, per network and identity like the rest of the inbox, so "Sign
  * out" clears it too. A consent made after that mark (they withdrew and accepted
  * again) shows again. A removal made elsewhere (dg, another browser) leaves no mark here, so one is
- * made when this browser reads them as a member, and in a private repo their copy of its key says
- * they were added after they agreed. Without either (a public repo, added and removed elsewhere)
+ * made when this browser reads them as a member, and their copy of the members key says
+ * they were added after they agreed. Without either (a public repo with no members-only content, added and removed elsewhere)
  * their standing consent shows until it is older than {@link INVITE_WINDOW_MS}.
  */
 
@@ -108,11 +108,12 @@ const NOT_HELD_TTL_MS = 10 * 60_000
 const heldKey = (repo: RepoRef, c: ConsentRow): string => `${repo.repoId}:${c.identity}:${c.createdAt}`
 
 /**
- * Of `consents` (of people who are not members), those who were given a copy of private `repo`'s
- * key after they agreed: they were added, then removed somewhere else.
+ * Of `consents` (of people who are not members), those who were given a copy of `repo`'s members
+ * key (a private repo's, or a public one's with members-only content) after they agreed: they were
+ * added, then removed somewhere else.
  */
 export async function removedSince(sdk: EvoSDK, repo: RepoRef, consents: readonly ConsentRow[]): Promise<ConsentRow[]> {
-  if (repo.visibility !== 'private') return []
+  if (consents.length === 0) return []
   const now = Date.now()
   const held = await Promise.all(
     consents.map(async (c) => {

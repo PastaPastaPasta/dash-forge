@@ -31,7 +31,8 @@ import { useSdk } from '@/hooks/use-sdk'
 import { useAsync } from '@/hooks/use-async'
 import { readUntil, retryUntil, retryWhileMissing } from '@/lib/view/retry'
 import { accessThreadKey, markThreadSeen } from '@/lib/view/inbox'
-import { answeredConsents, inviteHandled, loadInviteMarks, markConsentsHandled, removedSince } from '@/lib/view/home-invites'
+import { forgetRoleChange, unfinishedRoleChanges, type RoleChange } from '@/lib/view/role-changes'
+import { answeredConsents, inviteHandled, loadInviteMarks, markConsentsHandled, markInviteHandled, removedSince } from '@/lib/view/home-invites'
 import { awaitAccess } from '@/lib/view/inbox-members'
 import { toast } from '@/hooks/use-toasts'
 import { usePollWhileVisible } from '@/hooks/use-poll-while-visible'
@@ -188,7 +189,14 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
   usePollWhileVisible(ready && keySince !== undefined, () => void lookForKey(), keySince)
   // Once it is known whether this browser holds a key (Sign in vs Unlock), and never to the
   // owner's own locked session.
-  if (invited && identity === null && !resuming && (vaultsLoaded || vaultsError !== null) && lockedIdentity !== repo.ownerId) {
+  const asksSignIn = invited && identity === null && !resuming && (vaultsLoaded || vaultsError !== null) && lockedIdentity !== repo.ownerId
+  const setPageSignIn = useUiStore((s) => s.setPageSignIn)
+  useEffect(() => {
+    if (!asksSignIn) return
+    setPageSignIn(true)
+    return () => setPageSignIn(false)
+  }, [asksSignIn, setPageSignIn])
+  if (asksSignIn) {
     return (
       <div role="note" data-testid="invite-banner-signed-out" className="mb-3 flex items-start gap-2 rounded-md border border-forge-500/40 bg-forge-500/5 px-3 py-2 text-dense text-anvil-700 dark:text-anvil-200">
         <UserPlus className="mt-0.5 h-4 w-4 shrink-0 text-forge-700 dark:text-forge-400" aria-hidden />
@@ -364,8 +372,11 @@ export function Invitations({
     async () => {
       const marks = identity === null ? {} : await loadInviteMarks(network, identity)
       const done = pending.filter((c) => inviteHandled(marks, repo.repoId, c))
-      const removed = await removedSince(sdk!, repo, pending.filter((c) => !done.includes(c)))
-      return new Set([...done, ...removed].map((c) => c.identity))
+      const [removed, changes] = await Promise.all([
+        removedSince(sdk!, repo, pending.filter((c) => !done.includes(c))),
+        identity === null ? new Map<string, RoleChange>() : unfinishedRoleChanges(network, identity, repo.repoId, members ?? []),
+      ])
+      return { over: new Set([...done, ...removed].map((c) => c.identity)), changes }
     },
     [ready, network, identity ?? '', repo.repoId, memberKey, pending.map((c) => `${c.identity}:${c.createdAt}`).join(',')],
     { enabled: ready && sdk !== null && pending.length > 0 },
@@ -375,10 +386,23 @@ export function Invitations({
   useEffect(() => {
     if (consents.data !== null) resettle()
   }, [consents.data, resettle])
-  const handled = pending.filter((c) => c.identity !== focus && settledBefore.data?.has(c.identity) === true)
-  const waiting = settledBefore.settled ? pending.filter((c) => !handled.includes(c)) : []
-  const rows = (list: readonly ConsentRow[]): JSX.Element[] =>
-    list.map((c) => <PendingInvite key={c.identity} id={c.identity} visibility={repo.visibility} disabled={disabled} focused={c.identity === focus} onPick={onPick} />)
+  // Someone whose role change stopped after the old role went: finished with the role it was for.
+  const unfinished = pending.flatMap((c) => {
+    const change = settledBefore.data?.changes.get(c.identity)
+    return change === undefined ? [] : [{ id: c.identity, change }]
+  })
+  const rest = pending.filter((c) => !unfinished.some((u) => u.id === c.identity))
+  const handled = rest.filter((c) => c.identity !== focus && settledBefore.data?.over.has(c.identity) === true)
+  const waiting = settledBefore.settled ? rest.filter((c) => !handled.includes(c)) : []
+  const dismiss = async (id: string): Promise<void> => {
+    if (identity === null) return
+    await Promise.all([markInviteHandled(network, identity, repo.repoId, id), forgetRoleChange(network, identity, repo.repoId, id)])
+    resettle()
+  }
+  const rows = (list: readonly ConsentRow[], onDismiss?: (id: string) => void): JSX.Element[] =>
+    list.map((c) => (
+      <PendingInvite key={c.identity} id={c.identity} visibility={repo.visibility} disabled={disabled} focused={c.identity === focus} onPick={onPick} {...(onDismiss !== undefined ? { onDismiss } : {})} />
+    ))
   const link = inviteUrl(repo, role, ownerName)
   return (
     <>
@@ -395,11 +419,22 @@ export function Invitations({
           <CopyRow text={link} label="Copy the invite link" />
         </details>
       ) : null}
+      {unfinished.length > 0 ? (
+        <div className="mt-3" data-testid="unfinished-role-changes">
+          <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Role change not finished</h5>
+          <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">Their old role was removed, but the new one wasn&apos;t added yet. They have no access until you finish, and need no new invite.</p>
+          <ul aria-label="Role change not finished">
+            {unfinished.map((u) => (
+              <UnfinishedChange key={u.id} id={u.id} change={u.change} disabled={disabled} onFinish={() => onPick(u.id, u.change.to)} onDismiss={() => void dismiss(u.id)} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {waiting.length > 0 ? (
         <div className="mt-3" data-testid="pending-invites">
           <h5 className="mb-1 text-[12px] font-medium text-anvil-600 dark:text-anvil-300">Ready to add</h5>
           <p className="mb-1 text-[12px] text-anvil-500 dark:text-anvil-400">They agreed to join this repo. Pick the role to add them with.</p>
-          <ul aria-label="Ready to add">{rows(waiting)}</ul>
+          <ul aria-label="Ready to add">{rows(waiting, identity === null ? undefined : (id) => void dismiss(id))}</ul>
         </div>
       ) : null}
       {handled.length > 0 ? (
@@ -427,12 +462,15 @@ function PendingInvite({
   disabled,
   focused,
   onPick,
+  onDismiss,
 }: {
   id: string
   visibility: 'public' | 'private'
   disabled: boolean
   focused: boolean
   onPick: (identity: string, role: Role) => void
+  /** Move them to "Removed or dismissed" (nothing is signed). */
+  onDismiss?: (identity: string) => void
 }): JSX.Element {
   const ref = useRef<HTMLLIElement>(null)
   const nameId = useId()
@@ -450,7 +488,12 @@ function PendingInvite({
       <span id={nameId} className="min-w-0">
         <Author identityId={id} link={false} />
       </span>
-      <div className="ml-auto">
+      <div className="ml-auto flex items-center gap-1">
+        {onDismiss !== undefined ? (
+          <Button size="sm" variant="ghost" aria-describedby={nameId} onClick={() => onDismiss(id)} data-testid="dismiss-invite">
+            Dismiss
+          </Button>
+        ) : null}
         <RowMenu
           label="Add as"
           describedBy={nameId}
@@ -464,6 +507,29 @@ function PendingInvite({
           disabled={disabled}
           items={grantableRoles(visibility).map((r) => ({ label: ROLE_LABEL[r], onSelect: () => onPick(id, r) }))}
         />
+      </div>
+    </li>
+  )
+}
+
+/** Someone left without a role by a change that stopped midway: finish it, or leave them removed. */
+function UnfinishedChange({ id, change, disabled, onFinish, onDismiss }: { id: string; change: RoleChange; disabled: boolean; onFinish: () => void; onDismiss: () => void }): JSX.Element {
+  const nameId = useId()
+  return (
+    <li className="flex flex-wrap items-center gap-2 py-1" data-testid="unfinished-role-change" data-identity={id}>
+      <span id={nameId} className="min-w-0">
+        <Author identityId={id} link={false} />{' '}
+        <span className="text-[12px] text-anvil-500 dark:text-anvil-400">
+          {ROLE_LABEL[change.from]} to {ROLE_LABEL[change.to]}
+        </span>
+      </span>
+      <div className="ml-auto flex items-center gap-1">
+        <Button size="sm" variant="ghost" aria-describedby={nameId} onClick={onDismiss} data-testid="leave-removed">
+          Leave removed
+        </Button>
+        <Button size="sm" variant="outline" aria-describedby={nameId} disabled={disabled} onClick={onFinish} data-testid="finish-role-change">
+          Add as {ROLE_LABEL[change.to]}
+        </Button>
       </div>
     </li>
   )

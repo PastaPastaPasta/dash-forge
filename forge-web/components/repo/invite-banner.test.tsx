@@ -88,6 +88,8 @@ let consentListCalls = 0
 import { POLL_FIRST_MS as INVITES_POLL_MS, POLL_MAX_MS as INVITES_POLL_MAX_MS } from '@/hooks/use-poll-while-visible'
 import { ConsentCheck, CopyInviteButton, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
 import { useUiStore } from '@/hooks/use-ui-store'
+import { withRoleChange } from '@/lib/view/role-changes'
+import { resetMemoryStores } from '@/lib/idb'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -116,6 +118,7 @@ beforeEach(async () => {
   freshReads = 0
   shareAt = null
   marks = {}
+  resetMemoryStores()
   Object.assign(opened, { repos: [], toasts: [], seen: [] })
   owner.orgName = null
   host = document.createElement('div')
@@ -160,6 +163,8 @@ describe('the invite link, signed out (QW2-012)', () => {
     auth = signedOut({ locked: true, lockedIdentity: ME })
     await render()
     expect(q('invite-sign-in')?.textContent).toBe('Unlock to accept')
+    // the one highlighted button: the header's steps back while the banner asks
+    expect(useUiStore.getState().pageSignIn).toBe(true)
     auth = signedOut({ resuming: true })
     await render()
     expect(q('invite-banner-signed-out')).toBeNull()
@@ -170,6 +175,7 @@ describe('the invite link, signed out (QW2-012)', () => {
     auth = signedOut({ locked: true, lockedIdentity: OWNER })
     await render()
     expect(q('invite-banner-signed-out')).toBeNull()
+    expect(useUiStore.getState().pageSignIn).toBe(false)
   })
 })
 
@@ -400,6 +406,39 @@ describe("the owner's pending invitations while Settings is open", () => {
     expect(q('handled-invites')).toBeNull()
   })
 
+  it('offers to finish a role change that stopped midway, or to leave them removed', async () => {
+    consentLists = [[INVITEE, OTHER]]
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await withRoleChange('devnet', ME, 'R', INVITEE, 'reader', 'triage', async (removing) => {
+      await removing()
+      throw new Error('the tab closed')
+    }).catch(() => undefined)
+    const picked: string[][] = []
+    act(() => root.render(<Invitations repo={ownerRepo} members={[]} awaiting={null} disabled={false} role="writer" onPick={(id, r) => picked.push([id, r])} />))
+    await flush()
+    expect(q('unfinished-role-change')?.getAttribute('data-identity')).toBe(INVITEE)
+    expect(q('unfinished-role-change')?.textContent).toContain('Read to Triage')
+    expect(q('handled-invites')).toBeNull()
+    expect(lists(INVITEE)).toBe(false)
+    await act(async () => (q('finish-role-change') as HTMLButtonElement).click())
+    expect(picked).toEqual([[INVITEE, 'triage']])
+    await act(async () => (q('leave-removed') as HTMLButtonElement).click())
+    await flush()
+    expect(q('unfinished-role-changes')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
+  it('dismisses someone ready to add, signing nothing', async () => {
+    consentLists = [[INVITEE]]
+    await renderInvitations([])
+    expect(lists(INVITEE)).toBe(true)
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await act(async () => (q('dismiss-invite') as HTMLButtonElement).click())
+    await flush()
+    expect(q('pending-invites')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
   it('backs off while nothing new turns up, and starts over when something does', async () => {
     consentLists = [[], [], [], [], [INVITEE], []]
     await renderInvitations()
@@ -460,7 +499,7 @@ describe('a pending invitation picks its own role (QW4-034)', () => {
     await flush()
     expect(q('pending-invites')?.querySelector('h5')?.textContent).toBe('Ready to add')
     const row = q('pending-invite')!
-    const trigger = row.querySelector<HTMLButtonElement>('button')!
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup]')!
     expect(trigger.textContent).toBe('Add as…')
     expect(trigger.disabled).toBe(false)
     expect(row.querySelector('select')).toBeNull()
