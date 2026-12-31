@@ -114,8 +114,8 @@ On Linux, once you type the passphrase of a sealed key file, `dg` and `git-remot
 - It is kept per login session: terminals of one desktop login share it, and a second SSH login asks for itself. On a system that gives logins no session keyring of their own, all your logins share it.
 - Any program started from that session can use it during that time, as with an unlocked keychain.
 - `dg auth lock` locks it at once. `DASH_FORGE_UNLOCK_MINUTES` sets another number of minutes; `0` asks every time.
-- One file at a time is kept: opening another identity's file replaces it.
-- A full identity (master key or recovery phrase) is never kept, `dg auth export` always asks, and a passphrase from `DASH_FORGE_PASSPHRASE` is not kept.
+- One file at a time is kept: typing the passphrase of another limited key's file replaces it.
+- A full identity (master key or recovery phrase) is never kept, `dg auth export` and `dg repo keys export` always ask, and a passphrase from `DASH_FORGE_PASSPHRASE` is not kept.
 
 ---
 
@@ -144,6 +144,7 @@ dg auth keys add --for-browser <request> [--replace <id>] [--with-encryption-key
 dg auth keys disable <id>                # disable one (limited keys; --force for others)
 dg auth keys disable --all-limited       # disable every signing key except this computer's and the master, after listing them
 dg auth keys rotate --encryption [--keep-old]   # replace the ENCRYPTION key and move your private repos to it
+dg auth lock                             # ask for a sealed key file's passphrase again
 dg auth logout [--disable]               # forget the key here (and disable it on chain)
 ```
 

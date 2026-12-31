@@ -891,7 +891,12 @@ impl BridgeIdentity {
 
     /// Whether this holds a master key or recovery words.
     pub fn holds_master(&self) -> bool {
-        self.master_key().is_some() || !self.mnemonic.expose().trim().is_empty()
+        let secret = |s: &Secret| !s.expose().trim().is_empty();
+        secret(&self.mnemonic)
+            || self.identity_keys.iter().any(|k| {
+                k.security_level == "MASTER"
+                    && (secret(&k.private_key_wif) || secret(&k.private_key_hex))
+            })
     }
 
     /// Parse what a keychain entry or a key file holds: a `dfk1:` limited key or a
@@ -1128,13 +1133,16 @@ mod tests {
     #[test]
     fn a_full_identity_and_a_scripts_passphrase_are_never_kept() {
         const PASS: &str = "correct horse battery";
-        let identity = |words: &str| {
+        let identity = |words: &str, keys: &str| {
             format!(
-                r#"{{"network":"testnet","identityId":"FAKE","identityKeys":[],"mnemonic":"{words}",
+                r#"{{"network":"testnet","identityId":"FAKE","identityKeys":[{keys}],"mnemonic":"{words}",
                 "assetLockKey":{{"wif":"","publicKeyHex":"","derivationPath":""}}}}"#
             )
         };
-        let limited = identity("");
+        let limited = identity("", "");
+        let hex_master = r#"{"id":0,"name":"Master","keyType":"ECDSA_SECP256K1","purpose":"AUTHENTICATION",
+            "securityLevel":"MASTER","privateKeyWif":"","privateKeyHex":"deadbeef","publicKeyHex":"",
+            "derivationPath":""}"#;
         let kept = |text: &str, via: Option<&str>| {
             crate::unlock_cache::lock();
             let raw = crate::sealed::seal(text.as_bytes(), PASS).unwrap();
@@ -1143,7 +1151,11 @@ mod tests {
             crate::unlock_cache::open(&raw).is_some()
         };
         assert!(!kept(FIXTURE, None), "a master key");
-        assert!(!kept(&identity("fake words"), None), "recovery words");
+        assert!(
+            !kept(&identity("", hex_master), None),
+            "a master key as hex"
+        );
+        assert!(!kept(&identity("fake words", ""), None), "recovery words");
         assert!(!kept("not an identity", None));
         assert!(!kept(&limited, Some("DASH_FORGE_PASSPHRASE")));
         // The control: a limited key is kept wherever the kernel has a keyring.

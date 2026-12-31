@@ -132,7 +132,10 @@ async fn same_repo_as_the_page(ctx: &Ctx, repo: &str, repo_ref: &RepoRef, id: &s
         "to clone the one the link is to: `git clone -c dash.network={} dash://{id}`",
         ctx.network_label()
     ))
-    .fix(format!("to clone the other: `dg repo clone {repo}`"))
+    .fix(format!(
+        "to clone the other: `dg repo clone {repo} --network {}`",
+        ctx.network_label()
+    ))
     .note("nothing was cloned")
     .into())
 }
@@ -162,9 +165,14 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     let dest = dir.unwrap_or_else(|| Path::new(clone_dir_name(&repo_ref.name)));
     // git refuses a non-empty destination; say so here, where --json can show it.
     if !clone_dest_usable(dest) {
+        // The link named the network; its `owner/name` alone does not.
+        let network = match &link {
+            Link::Repo(_) => format!(" --network {}", ctx.network_label()),
+            Link::No | Link::NoRepo | Link::Elsewhere => String::new(),
+        };
         return Err(crate::errors::usage(format!(
             "{} already exists and is not an empty directory: pass another directory \
-             (`dg repo clone {repo} <dir>`)",
+             (`dg repo clone {repo} <dir>{network}`)",
             dest.display()
         )));
     }

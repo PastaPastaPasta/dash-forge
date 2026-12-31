@@ -73,11 +73,13 @@ pub enum Link {
 }
 
 /// Read `arg` as a web address: `https://forge.dashhq.org/alice/project` and every page under
-/// it, the `/repo/?owner=…&name=…` form, and the gateway's `….git`. The scheme may be missing,
-/// as some address bars copy it.
+/// it, the `/repo/?owner=…&name=…` form, and the gateway's `….git` and `/og/…` (what the site's
+/// **Copy link** copies). The scheme may be missing, as some address bars copy it.
 pub fn read(arg: &str) -> Link {
     let arg = arg.trim();
-    let has_scheme = arg.starts_with("https://") || arg.starts_with("http://");
+    let has_scheme = arg
+        .split_once("://")
+        .is_some_and(|(s, _)| s.eq_ignore_ascii_case("https") || s.eq_ignore_ascii_case("http"));
     let host = arg.split('/').next().unwrap_or_default();
     let url = if has_scheme {
         arg.to_string()
@@ -108,10 +110,14 @@ fn owner_and_name(url: &reqwest::Url) -> Option<(String, String)> {
         .filter(|s| !s.is_empty())
         .map(decode)
         .collect::<Option<_>>()?;
+    let segments = match segments.as_slice() {
+        [og, shared @ ..] if og == "og" => shared,
+        all => all,
+    };
     let (owner, name) = if segments.first().is_some_and(|s| s == "repo") {
         (param(url, "owner")?, param(url, "name")?)
     } else {
-        let [owner, name, ..] = segments.as_slice() else {
+        let [owner, name, ..] = segments else {
             return None;
         };
         if APP_PAGES.contains(&owner.to_ascii_lowercase().as_str()) {
@@ -119,8 +125,10 @@ fn owner_and_name(url: &reqwest::Url) -> Option<(String, String)> {
         }
         (owner.clone(), name.clone())
     };
-    // Only what a repository can be called: a link hides what its percent-escapes spell.
-    let name = normalize_repo_name(name.strip_suffix(".git").unwrap_or(&name))?;
+    // Only what a repository can be called: a link hides what its percent-escapes spell. No name
+    // ends in `.git`, so one there is the clone form.
+    let name = normalize_repo_name(&name)?;
+    let name = name.strip_suffix(".git").unwrap_or(&name).to_string();
     let owner_like = |c: char| c.is_ascii_alphanumeric() || "@.-_".contains(c);
     (!owner.is_empty() && owner.chars().all(owner_like)).then_some((owner, name))
 }
@@ -165,7 +173,10 @@ mod tests {
             "https://forge.dashhq.org/repo/?owner=stuff05&name=predictsol&repo=F6Ng8J",
             "https://forge.dashhq.org/repo/tree/?owner=stuff05&name=predictsol&path=src",
             "https://git-forge.dashhq.org/stuff05/predictsol.git",
-            "http://FORGE.dashhq.org/stuff05/predictsol",
+            "https://git-forge.dashhq.org/og/stuff05/predictsol",
+            "https://git-forge.dashhq.org/og/stuff05/predictsol/issues/7",
+            "https://forge.dashhq.org/stuff05/PredictSol.GIT",
+            "HTTPS://FORGE.dashhq.org/stuff05/predictsol",
             "forge.dashhq.org/stuff05/predictsol",
         ] {
             assert_eq!(

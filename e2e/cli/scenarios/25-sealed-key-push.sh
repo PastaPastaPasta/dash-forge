@@ -201,7 +201,8 @@ unset DASH_FORGE_UNLOCK_MINUTES
 status_tty() { RUST_LOG=error NO_COLOR=1 run_tty "$LOG-status$1.tty" "$DG" auth status; }
 status_tty 1
 check "the first command asks once" assert_eq "1" "$(prompts "$LOG-status1.tty")"
-if grep -q "unlocked for 15 minutes" "$LOG-status1.tty"; then
+if grep -qE 'keyring +_(uid_)?ses' /proc/keys 2>/dev/null; then
+  check "it says for how long the file stays unlocked" assert_file_contains "$LOG-status1.tty" "unlocked for 15 minutes"
   status_tty 2
   check "the next one does not ask" assert_eq "0" "$(prompts "$LOG-status2.tty")"
   "$DG" auth lock >/dev/null

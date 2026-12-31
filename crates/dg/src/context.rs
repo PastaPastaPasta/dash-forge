@@ -67,12 +67,15 @@ fn follows_repo_network(cmd: &crate::Command) -> bool {
     )
 }
 
-/// Whether the command writes the signing key itself out: it asks for a sealed key's passphrase
-/// even while the file is unlocked.
+/// Whether the command writes a key itself out: it asks for a sealed key's passphrase even while
+/// the file is unlocked.
 fn writes_key_out(cmd: &crate::Command) -> bool {
     matches!(
         cmd,
         crate::Command::Auth(crate::auth::AuthCommand::Export(_))
+            | crate::Command::Repo(crate::RepoCommand::Keys(
+                crate::RepoKeysCommand::Export { .. }
+            ))
     )
 }
 
@@ -1175,12 +1178,13 @@ mod tests {
     }
 
     #[test]
-    fn only_an_export_asks_for_the_passphrase_of_an_unlocked_key() {
+    fn only_a_key_export_asks_for_the_passphrase_of_an_unlocked_key() {
         let asks = |cmd: &[&str]| {
             use clap::Parser as _;
             writes_key_out(&Cli::try_parse_from(cmd).unwrap().command)
         };
         assert!(asks(&["dg", "auth", "export", "-o", "key.json"]));
+        assert!(asks(&["dg", "repo", "keys", "export", "alice/project"]));
         assert!(!asks(&["dg", "auth", "status"]));
         assert!(!asks(&["dg", "auth", "lock"]));
     }

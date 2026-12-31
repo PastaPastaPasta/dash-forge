@@ -182,7 +182,7 @@ Reads do not open the key: `dg auth status`, `dg auth balance`, and `dg storage 
 
 Two cases have their own message:
 
-- **A sealed key, and no terminal to ask for the passphrase on.** For example, a `git push` from a GUI client or a cron job, `GIT_TERMINAL_PROMPT=0`, or a `dg` write under `--json` or without a terminal. Any of these works:
+- **A sealed key that is not [unlocked](guides/identity-and-keys.md#a-sealed-key-file-stays-unlocked-for-a-while), and no terminal to ask for the passphrase on.** For example, a `git push` from a GUI client or a cron job, `GIT_TERMINAL_PROMPT=0`, or a `dg` write under `--json` or without a terminal. Any of these works:
   - run the same command in a terminal;
   - keep the key in the OS keychain (`dg auth login` without `DASH_FORGE_NO_KEYCHAIN`);
   - push through `dg init`, which asks once and hands the key to git;
