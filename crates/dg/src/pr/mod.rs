@@ -435,6 +435,9 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
         None => svc.read_refs(handle).await?,
     };
     require_base_branch(handle, &base, &target_refs, "pull request not created")?;
+    if source.id() == handle.id() && head_ref == base {
+        return Err(from_its_own_base(&head_ref, &s.repo).into());
+    }
     let members_ref = |name: &str| {
         fold.as_deref()
             .and_then(|f| f.get(name))
@@ -669,6 +672,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
         _ => Vec::new(),
     };
     let spent = s.spent_since(before).await;
+    let link = crate::common::thread_link(ctx, handle, "pull", created.number.into());
     ctx.emit(
         json!({
             "status": "created",
@@ -685,6 +689,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
             "audience": crate::audience::json(audience),
             "draftTransitionId": created.draft_transition,
             "resumed": created.resumed,
+            "url": link,
             "codeOwners": owner_plan.as_ref().map(|p| json!({
                 "file": p.file,
                 "requested": requested,
@@ -706,6 +711,7 @@ async fn create(ctx: &Ctx, args: &crate::PrCreateArgs) -> Result<()> {
                 handle.display(),
                 cost_line(spent, price)
             );
+            crate::common::print_link(link.as_deref());
             let ok = requested.iter().filter(|r| r["requested"] == true).count();
             if ok > 0 {
                 println!(
@@ -852,6 +858,28 @@ struct PrHead {
     ref_name: String,
     /// The commit the PR names (hex).
     oid: String,
+}
+
+/// The refusal of a PR from a branch into itself (`dg pr create` on the default branch): it
+/// would change nothing, and cannot be deleted.
+fn from_its_own_base(head_ref: &str, repo: &Repo) -> UserError {
+    let branch = safe(short_branch_name(head_ref));
+    let public = repo.visibility == forge_core::rules::v2::Visibility::Public;
+    let mut e = UserError::new(
+        codes::USAGE,
+        format!("pull request not created: {branch} is the branch it would go into"),
+    )
+    .cause(format!(
+        "a pull request goes from one branch of {}{} into another",
+        repo.display(),
+        if public { " (or of a fork)" } else { "" }
+    ))
+    .fix("put your commits on a branch and push it: `git switch -c <branch>`, `git push -u origin <branch>`, then `dg pr create`");
+    if public {
+        e = e.fix("not a writer there? run `dg repo fork` in this clone, and push the branch to `fork` instead of `origin`");
+    }
+    e.fix("or name the branches: `--head <branch>`, `--base <branch>`")
+        .note("nothing was written")
 }
 
 /// Refuse a PR base that is not a branch of `target` (never pushed, a typo, or deleted): a
@@ -2875,6 +2903,17 @@ async fn merge(ctx: &Ctx, a: &crate::PrMergeArgs) -> Result<()> {
             println!("✓ merged PR #{number} ({})", short(&merge_oid));
         }
         println!("  cost: {}", cost_line(spent, price));
+        let remote = crate::storage::dash_remote_name()
+            .filter(|_| merged && crate::infer::repo_from_clone());
+        if let Some(remote) = remote {
+            let base = short_branch_name(&view.merge_base.ref_name);
+            println!(
+                "  next: on {}, `git pull {} {}` brings the merge into this clone",
+                safe(base),
+                crate::storage_wizard::shell_word(&remote),
+                crate::storage_wizard::shell_word(base)
+            );
+        }
     });
     Ok(())
 }
@@ -5196,6 +5235,27 @@ fn uncounted_role(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    /// `dg pr create` on the default branch is refused with the way to a branch of its own.
+    #[test]
+    fn a_pull_request_into_its_own_branch_is_refused() {
+        use forge_core::rules::v2::Visibility;
+        let repo = |visibility| forge_core::scope::RepoRef {
+            forge: forge_core::network::ForgeIds::test_forge(),
+            repo_id: "R".into(),
+            owner_id: "o".into(),
+            name: "r".into(),
+            visibility,
+        };
+        let e = super::from_its_own_base("refs/heads/main", &repo(Visibility::Public));
+        assert_eq!((e.code, e.exit_code()), ("E201", 2));
+        assert!(e.message.ends_with("main is the branch it would go into"));
+        assert!(e.fix[0].contains("git switch -c <branch>"), "{:?}", e.fix);
+        assert!(e.fix[1].contains("dg repo fork"), "{:?}", e.fix);
+        // a private repository can't be forked
+        let e = super::from_its_own_base("refs/heads/main", &repo(Visibility::Private));
+        assert!(!e.render("", false).contains("fork"), "{e:?}");
+    }
+
     use super::*;
 
     pub(crate) fn view_with(base: &str, head: &str) -> PatchView {

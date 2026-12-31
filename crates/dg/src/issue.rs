@@ -46,6 +46,15 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
             members,
             to,
         } => {
+            if title.is_none() && !ctx.interactive() {
+                return Err(forge_core::user_error::UserError::new(
+                    forge_core::user_error::codes::USAGE,
+                    "missing --title <TITLE>",
+                )
+                .fix("name the issue: `dg issue create --title \"…\" --body \"…\"`")
+                .into());
+            }
+            let ask_body = body.is_empty() && body_file.is_none();
             let body = match body_file {
                 Some(path) => read_body_file(path)?,
                 None => body.clone(),
@@ -55,7 +64,7 @@ pub async fn run(ctx: &Ctx, cmd: &IssueCommand) -> Result<()> {
                 public: false,
                 to,
             };
-            create(ctx, repo, title, &body, ask).await
+            create(ctx, repo, title.as_deref(), body, ask_body, ask).await
         }
         IssueCommand::Edit {
             repo,
@@ -1236,11 +1245,29 @@ async fn delete_comment(ctx: &Ctx, repo: &str, comment_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// A new issue's title, and its description when `body`, asked for in the terminal.
+fn ask_text(p: &mut dyn crate::prompt::Prompter, body: bool) -> Result<(String, String)> {
+    let title = p.text("Title", "", None)?;
+    let body = if body {
+        p.text(
+            "Description",
+            "One line. For more, use --body-file <file>.",
+            Some(""),
+        )?
+    } else {
+        String::new()
+    };
+    Ok((title, body))
+}
+
+/// Open an issue, asking for its title (and with `ask_body` its text) when `title` is none, once
+/// it is known that one can be opened.
 async fn create(
     ctx: &Ctx,
     repo: &str,
-    title: &str,
-    body: &str,
+    title: Option<&str>,
+    body: String,
+    ask_body: bool,
     ask: crate::audience::Ask<'_>,
 ) -> Result<()> {
     let s = Session::open_for_write(ctx, repo, "issue not created").await?;
@@ -1249,6 +1276,13 @@ async fn create(
     let collab = s.collab();
     let crate::audience::Requested { audience, to } =
         crate::audience::requested(&s.client, &collab, &s.repo, ask, None, None).await?;
+    let (title, body) = if let Some(t) = title {
+        (t.to_string(), body)
+    } else {
+        let (title, typed) = ask_text(&mut crate::prompt::TtyPrompter, ask_body)?;
+        (title, if ask_body { typed } else { body })
+    };
+    let (title, body) = (title.as_str(), body.as_str());
     let planned = crate::long_body::Planned::new(
         &s.repo,
         forge_core::collab::long_body::BodyField::Issue { title },
@@ -1283,6 +1317,7 @@ async fn create(
     let spent = s.spent_since(before).await;
     let price = ctx.fiat_price();
     let (letter, sent_to) = crate::audience::posted(ctx, &s.client, &collab).await;
+    let link = crate::common::thread_link(ctx, &s.repo, "issues", created.number.into());
 
     ctx.emit(
         json!({
@@ -1294,6 +1329,7 @@ async fn create(
             "audience": audience,
             "letter": letter,
             "resumed": created.resumed,
+            "url": link,
             "cost": cost_json(spent, price),
         }),
         || {
@@ -1309,6 +1345,7 @@ async fn create(
                 s.repo.display(),
                 cost_line(spent, price)
             );
+            crate::common::print_link(link.as_deref());
             for line in &sent_to {
                 println!("{line}");
             }
@@ -1535,6 +1572,9 @@ async fn comment(
                 "✓ commented on issue #{number}{} · {}",
                 crate::audience::suffix(&s.repo, audience),
                 cost_line(spent, price)
+            );
+            crate::common::print_link(
+                crate::common::thread_link(ctx, &s.repo, "issues", number).as_deref(),
             );
             for line in &sent_to {
                 println!("{line}");

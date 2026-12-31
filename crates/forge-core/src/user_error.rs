@@ -972,6 +972,13 @@ pub fn join_fix(repo: &str, who: &str, role: &str) -> String {
     )
 }
 
+/// The E601 way to propose a change without being a member: a fork, then a pull request.
+pub fn fork_fix(repo: &str) -> String {
+    format!(
+        "propose the change from a copy of your own: `dg repo fork {repo}`, `git push dash://<you>/<name> <branch>` (the fork prints its address), then `dg pr create {repo}`"
+    )
+}
+
 fn from_config(msg: &str, chain: &str, ctx: &ErrorContext<'_>) -> UserError {
     let m = msg.to_ascii_lowercase();
     // Mistyped recovery words (`normalize_mnemonic`, `derive`): the words, not the configuration.
@@ -1801,7 +1808,7 @@ fn not_a_writer(ctx: &ErrorContext<'_>, why: &str) -> UserError {
     )
     .cause(format!("Platform refused the write at consensus ({why})"))
     .fix(join_fix(&repo, "<your identity id>", "writer"))
-    .fix("push to a repo of your own: `dg repo create <name>`, then `git push dash://<you>/<name> <branch>`")
+    .fix(format!("if it is public, {}", fork_fix(&repo)))
 }
 
 /// E702: no forge-v2 on `network`. The fix names a network that has it, in the form the

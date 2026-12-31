@@ -20,7 +20,7 @@ import type { EvoSDK, IdentityPublicKey } from '@dashevo/evo-sdk'
 
 import { base58Encode, decodeIdentifier } from '../auth/base58'
 import type { EncKeyLike, EncryptionOps } from '../auth/encryption-key'
-import { fetchIdentityKeys, heldKeysText, usableEncryptionKey, type EncKeyContracts } from '../auth/encryption-key'
+import { fetchIdentityKeys, heldKeysText, isUsableEncryptionKey, usableEncryptionKey, type EncKeyContracts } from '../auth/encryption-key'
 import type { Network } from '../constants'
 import {
   EpochKeys,
@@ -1138,7 +1138,7 @@ export async function addPrivateMember(c: PrivateWriteContext, memberId: string,
  */
 export async function precheckAdd(c: PrivateWriteContext, memberId: string, role: Role): Promise<void> {
   await withFreshSession(c, async (s) => {
-    requireWriteEpoch(s)
+    if (!holdsMembersKey(role) || !(await joinsWithKey(c, s, memberId))) requireWriteEpoch(s)
     if (role !== 'maintainer' || isMaintainer(s, memberId)) return
     // Their configs count again: one for an epoch that exists must change nothing, and one above
     // the current epoch would become the anchor once the epochs below it exist.
@@ -1162,12 +1162,41 @@ export interface AddOutcome {
   readonly shared: boolean
 }
 
-/** The epoch a key can be handed out under; refuses a burned or unreadable current epoch. */
+/**
+ * Whether `memberId` alone, no member now, still holds the current key (a role change stopped after
+ * the old role went): adding them back is what makes the epoch writable again, with no rotation.
+ * Not when this signer's wrap to them went to a key they no longer use, which only a rotation
+ * replaces. A wrap by a former maintainer counts as holding it too.
+ */
+async function joinsWithKey(c: PrivateWriteContext, session: PrivateSession, memberId: string): Promise<boolean> {
+  const r = session.resolution
+  const epoch = r.currentEpoch
+  if (epoch === null || !r.keys.has(epoch) || currentBurned(r)) return false
+  const id = decodeIdentifier(memberId)
+  if (!(r.repair?.nonMembers ?? []).some((m) => bytesEqual(m, id))) return false
+  const holders = new Set(session.members.filter((m) => holdsMembersKey(m.role)).map((m) => m.identity))
+  if (session.wraps.some((w) => w.row.epoch >= epoch && !bytesEqual(w.row.memberId, id) && !holders.has(base58Encode(w.row.memberId)))) return false
+  const own = ownWrapOf(session, c.auth.identityId, memberId, epoch)
+  if (own === undefined) return true
+  const key = (await fetchIdentityKeys(c.sdk, memberId))?.find((k) => k.keyId === own.row.recipientKeyId)
+  return key !== undefined && isUsableEncryptionKey(key, c.repo.forge.core, c.repo.forge.user)
+}
+
+/** The wrap of `epoch` to `memberId` that `self` wrote: one stands per epoch, for good. */
+function ownWrapOf(session: PrivateSession, self: string, memberId: string, epoch: number): WrapDoc | undefined {
+  const [owner, member] = [decodeIdentifier(self), decodeIdentifier(memberId)]
+  return session.wraps.find((w) => w.row.epoch === epoch && bytesEqual(w.row.owner, owner) && bytesEqual(w.row.memberId, member))
+}
+
+/** The epoch a key can be handed out under; refuses a burned, exposed or unreadable current epoch. */
 function requireWriteEpoch(session: PrivateSession): number {
   const r = session.resolution
   if (r.writeEpoch !== null) return r.writeEpoch
   if (currentBurned(r)) {
     throw new PrivateMembersError(`key epoch ${r.currentEpoch} is closed; run Repair on the repo page to rotate the key first`, 'E310')
+  }
+  if (r.currentEpoch !== null && r.keys.has(r.currentEpoch)) {
+    throw new PrivateMembersError('someone who is no longer a member still has the current key; run Repair on the repo page to rotate the key first', 'E310')
   }
   throw new PrivateMembersError("you can't read the current key, so you can't hand it out", 'E310')
 }
@@ -1177,13 +1206,19 @@ function maintainersOf(session: PrivateSession): Uint8Array[] {
 }
 
 async function wrapForMember(c: PrivateWriteContext, session: PrivateSession, memberId: string, intent: string): Promise<void> {
+  await assertMembersSettled(c, session, [], `${short(memberId)} was added, but their key share wasn't written`)
   const n = requireWriteEpoch(session)
   const key = usableEncryptionKey(session.memberKeys.get(memberId) ?? [], c.repo.forge.core, c.repo.forge.user)
   if (key === null) throw new PrivateMembersError(`${short(memberId)} has no encryption key yet`, 'E306')
-  await assertMembersSettled(c, session, [], `${short(memberId)} was added, but their key share wasn't written`)
+  // a share they can still open stands, though they added a newer key since
+  const own = ownWrapOf(session, c.auth.identityId, memberId, n)
   const kn = await rawEpochKey(session, c, n)
   try {
-    requireSame(await postWrap(c, session, kn.keys, kn.raw, memberId, key.keyId, intent), memberId, n)
+    const outcome =
+      own?.row.keyEnabled === true
+        ? await standingOutcome(c, session, kn.keys, memberId, own.row.recipientKeyId)
+        : await postWrap(c, session, kn.keys, kn.raw, memberId, key.keyId, intent)
+    requireSame(outcome, memberId, n)
   } finally {
     kn.raw.fill(0)
   }

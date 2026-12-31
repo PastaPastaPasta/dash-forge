@@ -11,7 +11,7 @@
 import { GitBranch } from 'lucide-react'
 
 import type { RepoRef } from '@/lib/repo'
-import { gitNetworkArgs, shellWord } from '@/lib/view/repo-commands'
+import { dgNetworkFlags, gitNetworkArgs, shellWord } from '@/lib/view/repo-commands'
 import { useViewerRole, type ViewerRole } from '@/hooks/use-repo-chrome'
 import { capabilitiesOf } from '@/lib/rules/roles'
 import { useAuth } from '@/contexts/auth-context'
@@ -21,6 +21,11 @@ import { ForkButton, type ForkDefaults } from '@/components/repo/fork-button'
 /** `git push dash://owner/name HEAD:my-fix`: push the checked-out commit as a new branch of `owner/name`. */
 export function pushCommand(owner: string, name: string): string {
   return `git ${gitNetworkArgs()} push ${shellWord(`dash://${owner}/${name}`)} HEAD:my-fix`
+}
+
+/** `dg pr create owner/name --head my-fix …`: open the pull request from the terminal; dg finds the branch in the viewer's fork. */
+export function prCreateCommand(owner: string, name: string, base?: string): string {
+  return `dg pr create ${shellWord(`${owner}/${name}`)} --head my-fix ${base === undefined ? '' : `--base ${shellWord(base)} `}${dgNetworkFlags()}`
 }
 
 /** Where the viewer can push, from what is known about them so far. */
@@ -93,8 +98,11 @@ export function PushBranchHint({
   repo,
   forkDefaults,
   forks,
+  base,
 }: {
   readonly repo: RepoRef
+  /** The branch picked under Base; dg's own choice is the default branch. */
+  readonly base?: string
   /** What a fork made here takes from `repo` ({@link ForkButton}). */
   readonly forkDefaults: ForkDefaults
   /** The viewer's forks of `repo`: null while read, `failed` when they could not be. */
@@ -116,6 +124,12 @@ export function PushBranchHint({
       {commands.map((c) => (
         <CopyRow key={c} text={c} label={`Copy ${c}`} />
       ))}
+      {commands.length > 0 ? (
+        <>
+          <p className="mb-1.5 mt-2">Or open the pull request from the terminal too:</p>
+          <CopyRow text={prCreateCommand(repo.ownerId, repo.name, base === forkDefaults.defaultBranch ? undefined : base)} label="Copy the pull request command" />
+        </>
+      ) : null}
       {fork ? (
         <div>
           <ForkButton parent={repo} defaults={forkDefaults} />

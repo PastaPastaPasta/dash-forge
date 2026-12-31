@@ -107,6 +107,28 @@ fn long_version() -> String {
     out
 }
 
+/// What `dg` alone prints: the first commands someone new needs, not all of them.
+const START: &str = "\
+Work with Dash Forge from the command line
+
+Start here
+  dg auth login                  Sign in with DashPay (or --mnemonic for your recovery phrase)
+  dg auth new                    Create an identity, if you have none
+  dg init                        Publish this directory's git repository
+  dg repo clone <owner>/<name>   Clone a repository
+
+In a clone
+  dg issue list                  Issues: also create, view, comment, close
+  dg pr list                     Pull requests: also create, checkout, review, merge
+  dg repo fork                   Fork it, to propose a change with dg pr create
+
+New to Dash? Add --network testnet when you sign in: test DASH is free.
+
+All commands     dg --help
+One command      dg <command> --help
+Check the setup  dg doctor
+Guide            https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/guides/quick-start.md";
+
 /// Dash Forge command-line interface.
 #[derive(Debug, Parser)]
 #[command(
@@ -116,7 +138,7 @@ fn long_version() -> String {
     about = "Work with Dash Forge from the command line",
     after_help = "Inside a dash:// clone, leave out <REPO> to use the clone's repository \
                   (`dg issue label 3 add bug`), or name one anywhere on the line with \
-                  -R/--repo <REPO>, as with gh."
+                  -R/--repo <REPO>, as with gh.\n\nNew here? `dg` alone shows the first steps."
 )]
 pub struct Cli {
     /// Emit machine-readable JSON instead of human output.
@@ -214,8 +236,10 @@ pub enum Command {
     /// Your public profile: display name, bio, avatar, links, location, company, signing keys.
     #[command(subcommand)]
     Profile(ProfileCommand),
-    /// Check commits' signatures against the keys a repository's owner and members publish on
-    /// their profiles: the web's Verified / Unverified badges, for a clone's commits.
+    /// Check commits' signatures, as the web's Verified badge does.
+    ///
+    /// They are checked against the keys a repository's owner and members publish on their
+    /// profiles.
     VerifyCommit {
         /// Commits to check, as git names them (`HEAD`, `main~3`, an oid), like `git verify-commit`.
         #[arg(required = true, num_args = 1..)]
@@ -228,8 +252,9 @@ pub enum Command {
         #[arg(long = "author", value_name = "IDENTITY")]
         author: Vec<String>,
     },
-    /// Check a plain-git mirror of a repository (a gateway's https clone URL) against Dash
-    /// Platform: each ref it serves is a match, stale (behind) or a MISMATCH.
+    /// Check a plain-git mirror of a repository against Dash Platform.
+    ///
+    /// Each ref the gateway's https clone URL serves is a match, stale (behind) or a MISMATCH.
     VerifyMirror {
         /// The mirror's clone URL, `https://<gateway>/<owner>/<name>.git`.
         url: String,
@@ -247,6 +272,7 @@ pub enum Command {
     #[command(subcommand)]
     Org(org::OrgCommand),
     /// Make members-only posts public: issues, comments and reviews.
+    ///
     /// Your own posts are edited to Public; a maintainer makes anyone's public, and their authors
     /// are told. Everyone can read them from then on. This can't be undone.
     MakePublic {
@@ -264,8 +290,10 @@ pub enum Command {
         #[arg(long)]
         history: bool,
     },
-    /// Branches and who can see them: list them, start a members-only branch, share one with
-    /// someone as it is now, and delete the local branches `dg publish` published.
+    /// Branches and who can see them.
+    ///
+    /// List them, start a members-only branch, share one with someone as it is now, and delete
+    /// the local branches `dg publish` published.
     ///
     /// `dg branch` alone lists this clone's repository's branches in two groups, Public and
     /// Members only (members see both; anyone else sees the public ones).
@@ -273,15 +301,18 @@ pub enum Command {
         #[command(subcommand)]
         cmd: Option<branch::BranchCommand>,
     },
-    /// Publish a members-only branch, or a members-only pull request's branch, onto a public
-    /// branch. This can't be undone.
+    /// Publish a members-only branch onto a public one.
+    ///
+    /// Also a members-only pull request's branch. This can't be undone.
     ///
     /// By default it squashes the branch into one new commit on the base, so the members-only
     /// history stays members-only (`--history` publishes the commits as they are). It lists
     /// what becomes public, checks the files for secrets and asks first. Run it in a clone.
     Publish(Box<publish_code::PublishArgs>),
-    /// Publication dates for coordinated fixes: list them, withdraw one, and run the release
-    /// bot that publishes each one when its time comes (`dg publish … --at` sets them).
+    /// Publication dates for coordinated fixes.
+    ///
+    /// List them, withdraw one, and run the release bot that publishes each one when its time
+    /// comes (`dg publish … --at` sets them).
     #[command(subcommand)]
     Embargo(embargo::EmbargoCommand),
     /// Cost estimates and spend audits.
@@ -346,12 +377,13 @@ pub enum Command {
     /// CI: runner keys and memberships, and check runs on commits.
     #[command(subcommand)]
     Ci(ci::CiCommand),
-    /// Bots: what each may do in a repository, and asking one to work on a pull request or
-    /// issue.
+    /// Bots: what each may do, and asking one to work on something.
     #[command(subcommand)]
     Bot(bot::BotCommand),
-    /// Search issues and pull requests (in one repository) and repositories, with the web
-    /// search box's qualifiers (`is:open label:bug author:@me -label:wontfix`).
+    /// Search issues, pull requests and repositories.
+    ///
+    /// Issues and pull requests are searched in one repository. The web search box's qualifiers
+    /// work: `is:open label:bug author:@me -label:wontfix`.
     #[command(subcommand)]
     Search(SearchCommand),
     /// Raw Platform reads: a proved document query, printed as JSON (gh api).
@@ -359,8 +391,10 @@ pub enum Command {
     Api(ApiCommand),
     /// Import or re-sync a GitHub or GitLab repo: code, issues, pull requests, releases.
     Import(Box<import::ImportArgs>),
-    /// Check a deployed copy of the web app file by file against its published build
-    /// manifest (a release's, or the one this repository's CI attested).
+    /// Check a deployed copy of the web app against its published build.
+    ///
+    /// Every file is compared with the build manifest: a release's, or the one this repository's
+    /// CI attested.
     VerifyApp(verify_app::VerifyAppArgs),
     /// Diagnose the identity, network, contracts, storage, git config and toolchain.
     Doctor {
@@ -991,9 +1025,10 @@ pub enum IssueCommand {
     Create {
         /// The repository (`owner/name`).
         repo: String,
-        /// Issue title.
+        /// Issue title. Without it, `dg` asks for the title and the description (in a
+        /// terminal).
         #[arg(long)]
-        title: String,
+        title: Option<String>,
         /// Issue body.
         #[arg(long, default_value = "", conflicts_with = "body_file")]
         body: String,
@@ -2843,6 +2878,10 @@ impl RoleArg {
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.len() == 1 {
+        let _ = std::io::Write::write_fmt(&mut std::io::stdout(), format_args!("{START}\n"));
+        return;
+    }
     let cli = match infer::parse(args, storage::clone_repo) {
         Ok((cli, from_clone)) => {
             if from_clone {
@@ -2922,6 +2961,34 @@ fn exit_on_parse_error(e: &clap::Error) -> ! {
                 .fix(tip);
         }
     }
+    let named = |kind| match e.get(kind) {
+        Some(clap::error::ContextValue::String(s)) => vec![s.clone()],
+        Some(clap::error::ContextValue::Strings(all)) => all.clone(),
+        _ => Vec::new(),
+    };
+    if e.kind() == clap::error::ErrorKind::InvalidSubcommand {
+        if let Some(tip) = named(clap::error::ContextKind::InvalidSubcommand)
+            .first()
+            .and_then(|word| infer::command_tip(&args, word))
+        {
+            u.fix = vec![tip.into()];
+        }
+    }
+    if infer::is_missing_argument(e) {
+        let mut missing = named(clap::error::ContextKind::InvalidArg);
+        if infer::number_for_repo(&args) {
+            for m in missing.iter_mut().filter(|m| *m == "<NUMBER>") {
+                *m = "<REPO>".to_string();
+            }
+        }
+        if let Some(m) = missing_arguments(
+            &missing,
+            &infer::command_path(&args),
+            infer::takes_clone_repo(&args),
+        ) {
+            u = m;
+        }
+    }
     if std::env::args().any(|a| a == "--json") {
         errors::print_json(&u.to_json());
     } else {
@@ -2932,6 +2999,38 @@ fn exit_on_parse_error(e: &clap::Error) -> ! {
         }
     }
     std::process::exit(u.exit_code());
+}
+
+/// E201 for required arguments left out (`missing`, as clap names them) of `command`: what is
+/// missing, and for a repository the current directory does not supply (`from_clone`: the command
+/// takes a clone's), how to name one. `None` when clap named none.
+fn missing_arguments(missing: &[String], command: &str, from_clone: bool) -> Option<UserError> {
+    const REPO: &str = "<REPO>";
+    let rest: Vec<&str> = missing
+        .iter()
+        .map(String::as_str)
+        .filter(|m| *m != REPO)
+        .collect();
+    let help = format!("see `{command} --help`");
+    if rest.len() == missing.len() {
+        return (!rest.is_empty()).then(|| {
+            UserError::new(codes::USAGE, format!("missing {}", rest.join(" "))).fix(help)
+        });
+    }
+    let mut u = UserError::new(codes::USAGE, "which repository?");
+    if from_clone {
+        u = u
+            .cause("this directory is not a clone of a Dash Forge repository, and none was named")
+            .fix(format!(
+                "name it: `{command} <owner>/<name>`, or run this inside a clone (`dg repo clone <owner>/<name>`)"
+            ));
+    } else {
+        u = u.fix(format!("name it: `{command} <owner>/<name>`"));
+    }
+    if !rest.is_empty() {
+        u = u.note(format!("also missing: {}", rest.join(" ")));
+    }
+    Some(u.fix(help))
 }
 
 /// E201 for clap's rendering of a usage error `text`: the whole message (not just its first
@@ -3318,6 +3417,80 @@ mod tests {
         assert!(!cause.starts_with("error:"), "{cause}");
         assert!(usage.starts_with("Usage: dg issue list"), "{usage}");
         assert!(!usage.contains("For more information"), "{usage}");
+    }
+
+    /// A command run without its arguments says which are missing, and how to name a repository
+    /// outside a clone.
+    #[test]
+    fn missing_arguments_say_what_to_add() {
+        let of = |m: &[&str], command: &str, from_clone: bool| {
+            let m: Vec<String> = m.iter().map(ToString::to_string).collect();
+            missing_arguments(&m, command, from_clone)
+        };
+        let u = of(&["--body <BODY>"], "dg issue comment", true).unwrap();
+        assert_eq!((u.code, u.exit_code()), ("E201", 2));
+        assert_eq!(u.message, "missing --body <BODY>");
+        assert_eq!(u.fix, ["see `dg issue comment --help`"]);
+        let u = of(&["<REPO>", "<NUMBER>"], "dg pr view", true).unwrap();
+        assert_eq!(u.message, "which repository?");
+        assert!(u.fix[0].contains("`dg pr view <owner>/<name>`"), "{u:?}");
+        assert!(u.note.as_deref().unwrap().contains("<NUMBER>"), "{u:?}");
+        assert!(of(&["<REPO>"], "dg repo clone", false)
+            .unwrap()
+            .cause
+            .is_none());
+        assert!(of(&[], "dg issue list", true).is_none());
+    }
+
+    /// The first steps name commands that exist, and what a newcomer types first is pointed on.
+    #[test]
+    fn the_first_steps_and_the_guesses_name_real_commands() {
+        let root = Cli::command();
+        let exists = |line: &str| {
+            let mut cmd = &root;
+            for word in line.split_whitespace().skip(1) {
+                if word.starts_with(['<', '-', '[', '"']) {
+                    break;
+                }
+                match cmd.find_subcommand(word) {
+                    Some(sub) => cmd = sub,
+                    None => return !cmd.has_subcommands(),
+                }
+            }
+            true
+        };
+        for line in START
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with("dg "))
+        {
+            assert!(exists(line), "{line}");
+        }
+        for word in [
+            "login", "clone", "fork", "create", "status", "whoami", "prs", "issues",
+        ] {
+            let args: Vec<std::ffi::OsString> = ["dg", word].map(Into::into).to_vec();
+            let tip = infer::command_tip(&args, word).unwrap_or_else(|| panic!("{word}"));
+            for named in tip
+                .split('`')
+                .skip(1)
+                .step_by(2)
+                .filter(|c| c.starts_with("dg "))
+            {
+                assert!(exists(named), "{word}: {named}");
+            }
+        }
+        assert_eq!(
+            infer::command_tip(&["dg".into(), "zzz".into()], "zzz"),
+            None
+        );
+        let given = |line: &str| {
+            let args: Vec<std::ffi::OsString> = line.split(' ').map(Into::into).collect();
+            infer::number_for_repo(&args)
+        };
+        assert!(given("dg issue view 3"));
+        assert!(!given("dg issue view o/r") && !given("dg issue view"));
+        assert!(!given("dg issue view -R 2026") && !given("dg issue view --repo=2026"));
     }
 
     /// QW3-069: a non-number where an issue or PR number goes says so.

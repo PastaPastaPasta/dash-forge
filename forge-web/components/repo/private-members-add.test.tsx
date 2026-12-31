@@ -195,7 +195,7 @@ describe('private member role change', () => {
       ;[...dialog.querySelectorAll('button')].find((b) => b.textContent === 'Sign & change')!.click()
       await new Promise((r) => setTimeout(r, 0))
     })
-    expect(changeMemberRole).toHaveBeenCalledWith(undefined, undefined, home.repo, INVITEE, 'writer', 'triage', expect.any(String), { keyIds: [1] }, expect.any(Boolean))
+    expect(changeMemberRole).toHaveBeenCalledWith(undefined, undefined, home.repo, INVITEE, 'writer', 'triage', expect.any(String), { keyIds: [1] }, expect.any(Boolean), expect.any(Function))
   })
 
   it('asks to remove them with the role they hold now, when a change lands under the open dialog', async () => {

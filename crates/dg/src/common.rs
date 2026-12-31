@@ -308,6 +308,30 @@ impl Session {
     }
 }
 
+/// The web page of issue (`issues`) or pull request (`pull`) `number` of `repo`: its short URL, or
+/// `None` where it has none (a private repository's address says nothing about it).
+pub fn thread_link(
+    ctx: &crate::context::Ctx,
+    repo: &Repo,
+    page: &str,
+    number: u64,
+) -> Option<String> {
+    let base = forge_core::user_error::short_repo_base(
+        ctx.network(),
+        repo.owner_id(),
+        repo.name(),
+        repo.visibility,
+    )?;
+    Some(format!("{base}/{page}/{number}"))
+}
+
+/// Print a [`thread_link`] under the line that says what was done.
+pub fn print_link(link: Option<&str>) {
+    if let Some(url) = link {
+        println!("  {url}");
+    }
+}
+
 /// A connection and the repository a command READS (L-12). No key is loaded for a public
 /// repository: anyone can read it, and a configured key that cannot be opened here (a sealed
 /// file with no terminal, a locked keychain) is never touched. A private repository's

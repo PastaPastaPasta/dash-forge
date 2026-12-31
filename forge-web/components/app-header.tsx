@@ -74,6 +74,7 @@ function useSlashToSearch(openRow: () => void): void {
 export function AppHeader(): JSX.Element {
   const { identity, balance, logout, resuming, vaultsLoaded, vaultsError, storage } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
+  const pageSignIn = useUiStore((s) => s.pageSignIn)
   const signedIn = identity !== null
   const tablet = useMinWidth(640)
   const wide = useMinWidth(768)
@@ -186,7 +187,7 @@ export function AppHeader(): JSX.Element {
               <AccountMenu identity={identity} balance={balance} pasted={storage === 'session'} onLogout={logout} />
             </>
           ) : (
-            <SignInButton size="sm" label="long" />
+            <SignInButton size="sm" label="long" variant={pageSignIn ? 'outline' : 'primary'} />
           )}
         </div>
       </div>

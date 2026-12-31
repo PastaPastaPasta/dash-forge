@@ -23,7 +23,7 @@ vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity }) }))
 vi.mock('@/hooks/use-repo-chrome', () => ({ useViewerRole: () => ({ ...role, retry: () => undefined }) }))
 vi.mock('@/components/repo/fork-button', () => ({ ForkButton: () => <button type="button">Fork</button> }))
 
-import { PushBranchHint, pushCommand, pushHintOf } from './push-branch-hint'
+import { PushBranchHint, prCreateCommand, pushCommand, pushHintOf } from './push-branch-hint'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -111,6 +111,11 @@ describe('PushBranchHint', () => {
     render([fork])
     expect(host.querySelector('code')?.textContent).toBe(`git ${gitNetworkArgs()} push dash://${ME}/qa-collab-fork HEAD:my-fix`)
     expect(host.textContent).not.toContain(`${ME}/qa-collab-settings`)
+  })
+
+  it('names the command that opens the pull request, in the parent, once a push can be made', () => {
+    expect(prCreateCommand(OWNER, 'a b')).toMatch(new RegExp(`^dg pr create '${OWNER}/a b' --head my-fix --network `))
+    expect(prCreateCommand(OWNER, 'r', 'release/1')).toMatch(/ --head my-fix --base release\/1 --network /)
   })
 
   it('renders nothing until it knows', () => {

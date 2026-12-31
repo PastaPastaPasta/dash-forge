@@ -533,6 +533,9 @@ describe('QA wave 2 (bonsia): sign-in intent and polish', () => {
 
   it('QW2-016: signing in to read a private repo says so and ticks the encryption-key box', async () => {
     auth.vaults = []
+    act(() => useUiStore.getState().openLogin(undefined, { action: 'accept this invitation', privateRepo: true, credits: 1_000_000_000 }))
+    await flush()
+    expect(q('[data-testid="signin-intent"]')!.textContent).toMatch(/Reading private repos you belong to is free.*this costs at most about/)
     act(() => useUiStore.getState().openLogin(undefined, { action: 'read this private repo', privateRepo: true }))
     await flush()
     expect(host.ownerDocument.body.textContent).toMatch(/Sign in to read this private repo/)

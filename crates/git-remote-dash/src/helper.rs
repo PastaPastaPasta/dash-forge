@@ -2132,6 +2132,9 @@ impl Helper {
             refs?;
         }
 
+        let first_branch = !remote_refs
+            .iter()
+            .any(|(n, st)| n.starts_with("refs/heads/") && tip_oid(st).is_some());
         // Post-push re-read: a same-prevOid race lost to a concurrent pusher surfaces here
         // as a divergence → report a late non-fast-forward rather than a silent orphan.
         // Platform reads are eventually consistent, so a re-read *immediately* after the
@@ -2174,6 +2177,7 @@ impl Helper {
             })
             .map(|m| (m.ref_name.clone(), m.oid.clone()))
             .collect();
+        let public_moved = public_branches(&planned, &moved);
         if !dry_run && !members_moved.is_empty() {
             if let Some(kr) = fresh_keys.as_ref().or(view.keyring.as_ref()) {
                 self.letter_runner_bots(kr, &members_moved, progress).await;
@@ -2187,6 +2191,10 @@ impl Helper {
         if reporting && !dry_run && outcomes.iter().any(|o| matches!(o, PushOutcome::Ok(_))) {
             self.report_done(progress, balance_before, est_credits)
                 .await;
+            if first_branch && !moved.is_empty() {
+                self.note_unborn_default(progress, &public_moved, &moved)
+                    .await;
+            }
         }
         refused.extend(outcomes);
         Ok(refused)
@@ -2311,6 +2319,30 @@ impl Helper {
         }
     }
 
+    /// The first push of a repository went to another branch than its default one (`git init`
+    /// starts on `master`, a repository on `main`): say so while it is easy to change.
+    async fn note_unborn_default(
+        &self,
+        progress: Progress,
+        pushed: &[(String, String)],
+        moved: &[crate::pr_sync::Moved],
+    ) {
+        let conn = self.conn.as_ref().expect("connected");
+        let Ok(Some(default)) = conn.service().read_default_branch(&conn.repo).await else {
+            return;
+        };
+        // pushed, though for members only
+        let full = format!("refs/heads/{default}");
+        if moved.iter().any(|m| m.ref_name == full) {
+            return;
+        }
+        if let Some(note) =
+            unborn_default_note(&default, pushed, &conn.repo, self.remote.as_deref())
+        {
+            progress.note(&note);
+        }
+    }
+
     /// The summary line with actuals: the balance change is what this push cost (≈: other
     /// spends by the same identity in the same seconds would be counted too). A balance
     /// that has not moved yet (read-after-write lag) is reported as the estimate, not as a
@@ -2334,6 +2366,45 @@ impl Helper {
         progress.emit(&text, &event);
         progress::report(&event);
     }
+}
+
+/// What was pushed (source, destination) to the refs of `moved` that everyone can see: a
+/// members-only branch's name is told to no one.
+fn public_branches(planned: &[Planned], moved: &[crate::pr_sync::Moved]) -> Vec<(String, String)> {
+    planned
+        .iter()
+        .filter(|p| !p.sealed() && moved.iter().any(|m| m.ref_name == p.spec.dst))
+        .map(|p| (p.spec.src.clone(), p.spec.dst.clone()))
+        .collect()
+}
+
+/// The note of a first push whose branches (`pushed`, as (source, destination) full names) leave
+/// the default branch without a commit; `None` when it got one, or no branch was pushed.
+fn unborn_default_note(
+    default: &str,
+    pushed: &[(String, String)],
+    repo: &forge_core::scope::RepoRef,
+    remote: Option<&str>,
+) -> Option<String> {
+    let mut branches = pushed
+        .iter()
+        .filter_map(|(src, dst)| Some((src, dst.strip_prefix("refs/heads/")?)));
+    if branches.clone().any(|(_, b)| b == default) {
+        return None;
+    }
+    let (from, first) = branches.next()?;
+    let quoted = crate::secret_scan::shell_word;
+    // full names: a tag may share the branch's, and a source that is no branch says no kind
+    let refspec = format!("{}:refs/heads/{}", quoted(from), quoted(default));
+    let to = remote
+        .filter(|r| !r.is_empty() && !r.contains("://"))
+        .map_or_else(|| repo.remote_url(), quoted);
+    let repo = repo.display();
+    let first = &crate::secret_scan::shell_word(first);
+    let default = &crate::secret_scan::shell_word(default);
+    Some(format!(
+        "you pushed {first}, but this repository's default branch is {default}, which has no commits yet: make {first} the default with `dg repo edit {repo} --default-branch {first}`, or push to {default} with `git push {to} {refspec}`"
+    ))
 }
 
 /// Re-read refs, retrying briefly until every accepted non-delete spec resolves to its pushed
@@ -7208,7 +7279,13 @@ async fn write_access_denied(
         .await
         .ok()?;
     match role {
-        None => return Some(write_denied(&conn.repo.display(), &me)),
+        None => {
+            return Some(write_denied(
+                &conn.repo.display(),
+                &me,
+                forkable(&conn.repo),
+            ))
+        }
         // a bot pushes under its grants: `bot_plan` judges each ref
         Some(forge_core::rules::v2::Role::Bot) => return None,
         // RC2 member roles: a triage member or reader cannot push (every push document claims
@@ -7263,17 +7340,19 @@ fn role_denied(
 ) -> Denied {
     let display = repo.display();
     let who = role.noun();
+    let mut error = UserError::new(
+        codes::NOT_A_WRITER,
+        format!("push rejected: you are {who} of {display}, not a writer"),
+    )
+    .cause(forge_core::members::role_limits(role, repo).unwrap_or_default())
+    .fix(format!(
+        "ask the owner to run `dg collab add {display} {me} --role writer`"
+    ));
+    if forkable(repo) {
+        error = error.fix(forge_core::user_error::fork_fix(&display));
+    }
     Denied {
-        error: UserError::new(
-            codes::NOT_A_WRITER,
-            format!("push rejected: you are {who} of {display}, not a writer"),
-        )
-        .cause(forge_core::members::role_limits(role, repo).unwrap_or_default())
-        .fix(format!(
-            "ask the owner to run `dg collab add {display} {me} --role writer`"
-        ))
-        .fix("push to a repo of your own (`dg repo create <name>`) and open a pull request")
-        .note(NOTE_PRECHECK),
+        error: error.note(NOTE_PRECHECK),
         wire: if role == forge_core::rules::v2::Role::Triage {
             "triage members cannot push"
         } else {
@@ -7287,19 +7366,27 @@ fn role_denied(
 ///
 /// Worded unlike the consensus error (`40120`, "consensus refused"), so a caller (the e2e
 /// suite) can tell this local refusal from a network verdict.
-fn write_denied(repo: &str, me: &str) -> Denied {
+fn write_denied(repo: &str, me: &str, forkable: bool) -> Denied {
+    let mut error = UserError::new(
+        codes::NOT_A_WRITER,
+        format!("push rejected: you are not a writer of {repo}"),
+    )
+    .cause("your identity has no writer or maintainer document for this repo");
+    if forkable {
+        error = error.fix(forge_core::user_error::fork_fix(repo));
+    }
     Denied {
-        error: UserError::new(
-            codes::NOT_A_WRITER,
-            format!("push rejected: you are not a writer of {repo}"),
-        )
-        .cause("your identity has no writer or maintainer document for this repo")
-        .fix(forge_core::user_error::join_fix(repo, me, "writer"))
-        .fix("push to a repo of your own: `dg repo create <name>`, then `git push dash://<you>/<name> <branch>`")
-        .note(NOTE_PRECHECK),
+        error: error
+            .fix(forge_core::user_error::join_fix(repo, me, "writer"))
+            .note(NOTE_PRECHECK),
         wire: "not a writer of this repo",
         refs: Vec::new(),
     }
+}
+
+/// Whether someone who can't push to `repo` can propose a change from a fork: a private one has none.
+fn forkable(repo: &forge_core::scope::RepoRef) -> bool {
+    repo.visibility == forge_core::rules::v2::Visibility::Public
 }
 
 /// The key `dg` handed over ([`forge_core::key_handoff`]), read once at startup.
@@ -7515,6 +7602,88 @@ mod tests {
     };
     use super::{fast_forward, finalize_outcomes, ref_writes, remote_heads, PerRef, RefWrites};
     use forge_core::members_git::Audience;
+
+    /// The first push says when it left the default branch without a commit, and only then.
+    #[test]
+    fn a_first_push_beside_the_default_branch_says_so() {
+        let repo = forge_core::scope::RepoRef {
+            forge: forge_core::network::ForgeIds::test_forge(),
+            repo_id: "R".into(),
+            owner_id: "o".into(),
+            name: "r".into(),
+            visibility: forge_core::rules::v2::Visibility::Public,
+        };
+        let of = |pushed: &[&str], remote| {
+            let pushed: Vec<_> = pushed
+                .iter()
+                .map(|r| r.split_once(':').unwrap_or((r, r)))
+                .map(|(src, dst)| (src.to_string(), dst.to_string()))
+                .collect();
+            super::unborn_default_note("main", &pushed, &repo, Some(remote))
+        };
+        let note = of(&["refs/heads/master"], "origin").unwrap();
+        assert!(
+            note.contains("`dg repo edit o/r --default-branch master`"),
+            "{note}"
+        );
+        assert!(
+            note.contains("`git push origin refs/heads/master:refs/heads/main`"),
+            "{note}"
+        );
+        let renamed = of(&["refs/heads/topic:refs/heads/review"], "origin").unwrap();
+        assert!(
+            renamed.contains("`git push origin refs/heads/topic:refs/heads/main`")
+                && renamed.contains("--default-branch review"),
+            "{renamed}"
+        );
+        let detached = of(&["HEAD:refs/heads/dev"], "origin").unwrap();
+        assert!(
+            detached.contains("`git push origin HEAD:refs/heads/main`"),
+            "{detached}"
+        );
+        let odd = of(&["refs/heads/master"], "team&work").unwrap();
+        assert!(odd.contains("git push 'team&work' refs/"), "{odd}");
+        // a members-only branch's name goes in no command that would publish it
+        let planned = |dst: &str, audience| Planned {
+            spec: PushSpec {
+                force: false,
+                src: dst.into(),
+                dst: dst.into(),
+            },
+            new_oid: Some("a".repeat(40)),
+            prev_oid: None,
+            settles: Vec::new(),
+            reject: None,
+            audience,
+        };
+        let plan = [
+            planned("refs/heads/sec/fix", super::Audience::Members),
+            planned("refs/heads/dev", super::Audience::Public),
+        ];
+        let moved: Vec<crate::pr_sync::Moved> = plan
+            .iter()
+            .map(|p| crate::pr_sync::Moved {
+                ref_name: p.spec.dst.clone(),
+                oid: "a".repeat(40),
+            })
+            .collect();
+        let dev = "refs/heads/dev".to_string();
+        assert_eq!(super::public_branches(&plan, &moved), [(dev.clone(), dev)]);
+        assert!(super::public_branches(&plan[..1], &moved[..1]).is_empty());
+        // pushed to an address rather than a named remote
+        let note = of(&["refs/heads/master"], "dash://o/r").unwrap();
+        assert!(
+            note.contains("`git push dash://o/r refs/heads/master:refs/heads/main`"),
+            "{note}"
+        );
+        for pushed in [
+            &["refs/heads/main"][..],
+            &["refs/heads/dev", "refs/heads/main"][..],
+            &["refs/tags/v1"][..],
+        ] {
+            assert_eq!(of(pushed, "origin"), None);
+        }
+    }
 
     #[test]
     fn withheld_commits_are_known_before_any_members_branch_exists() {
@@ -8558,7 +8727,7 @@ mod tests {
 
     #[test]
     fn a_non_member_is_pointed_at_collab_add() {
-        let d = write_denied("owner/repo", "me");
+        let d = write_denied("owner/repo", "me", true);
         assert_eq!((d.error.code, d.error.exit_code()), ("E601", 6));
         let text = d.error.render("dash: ", false);
         assert!(
@@ -8575,6 +8744,9 @@ mod tests {
             !text.contains("40120") && !text.contains("consensus refused"),
             "{text}"
         );
+        assert!(text.contains("dg repo fork owner/repo"), "{text}");
+        let private = write_denied("owner/repo", "me", false).error;
+        assert!(!private.render("", false).contains("fork"), "{private:?}");
         assert!(text.lines().all(|l| l.starts_with("dash: ")), "{text}");
     }
 

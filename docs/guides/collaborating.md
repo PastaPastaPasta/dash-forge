@@ -440,8 +440,12 @@ dg repo fork <owner>/project            # or --name <another name>; --default-br
   refs:    1 copied
   remote:  dash://<you>/project
   cost:    ~0.03 DASH
-  next:    push a branch to dash://<you>/project, then `dg pr create <owner>/project`
+  next:    commit on a branch, then:
+             git push -u dash://<you>/project <branch>
+             dg pr create <owner>/project
 ```
+
+Run in a clone of the parent (`dg repo fork`, no name needed), it also adds the fork as the remote `fork`, so the next steps are `git push -u fork <branch>` and `dg pr create`.
 
 A fork is a new repository with `forkOf` set to the parent. When you have storage others can read (an IPFS node, or a bucket with a public URL; the first such profile in your storage policy, or `--storage <profile>`), the parent's packs are **copied there** and your copy is listed first, with the parent's addresses after it, so the fork keeps working if the parent's storage goes away. Without such storage, or with `--no-copy`, the packs are recorded **by reference**: external packs keep the parent's URLs, and packs on Platform are read from the parent's chunks, which are permanent (they are never copied). The fork's cost is its own documents: the repo, one small manifest per pack, and the refs. To help host a repository without forking it, pin it instead ([Pin or fork a repository](pin-and-fork.md)). It copies the parent's branches and tags; `--default-branch-only` copies the default branch alone (GitHub's "Copy the main branch only", also a checkbox in the web's fork dialog), one ref update instead of one per branch and tag. The default branch is copied last, so a fork that has it has everything it was made with; until then its page says **This fork isn't finished**, with **Finish the fork** for its owner and a link to the original for everyone else. Re-running an interrupted fork finishes it without paying twice. It never moves a branch you have already pushed to the fork. In the web, the fork browses through the parent's published browse and history index, so no visitor rebuilds it in the browser; your own pushes to the fork index just the packs they add.
 
@@ -479,6 +483,7 @@ dg pr create <owner>/project --body "Fixes #12"
 ```text
 Open PR "Handle empty input" in <owner>/project: <you>/project refs/heads/fix-empty-input (8f3e2a1c9d0b) → refs/heads/main
 ✓ opened PR #7 in <owner>/project · ~0.0014 DASH
+  https://forge.dashhq.org/<owner>/project/pull/7
 ```
 
 `dg` fills in the rest:

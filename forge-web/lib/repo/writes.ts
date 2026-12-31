@@ -1912,6 +1912,8 @@ export async function changeMemberRole(
   ops?: EncryptionOps | null,
   /** The caller planned and makes the environment saves this change needs. */
   environmentsPlanned = false,
+  /** Called just before the old role is removed, when the new one is only added after it. */
+  removing?: () => Promise<void>,
 ): Promise<MembershipResult> {
   await refuseMemberChangeWithEnvironments(sdk, repo, environmentsPlanned)
   const keyed = await membersKeyContext(sdk, auth, repo, ops, environmentsPlanned)
@@ -1963,6 +1965,7 @@ export async function changeMemberRole(
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)
     return keyedResult()
   }
+  await removing?.()
   await revokeMembershipDoc(sdk, auth, repo, memberId, from)
   let granted: WriteResult
   try {

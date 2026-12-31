@@ -269,9 +269,11 @@ cmd('repo create', 'A new repository, or (with --owner) the request an organizat
 cmd('init', 'The current git repository published as a new repository.', PUBLISH, ['status', 'repoId', 'ownerId', 'name'])
 cmd('repo clone', 'Where the repository was cloned.', {
     'remoteUrl': S, 'directory': S, 'network': S, 'gitConfig': ANY,
+    'empty': D('Whether nothing was cloned: no branch or tag you can read yet.', B),
 }, ['remoteUrl', 'directory'])
 cmd('repo fork', 'A fork of a repository.', {
     'status': E('forked', 'exists'), 'repoId': S, 'ownerId': S, 'name': S, 'forkOf': S, 'parent': S, 'remoteUrl': S,
+    'gitRemote': D('The remote the fork has in the clone it was made in; null outside a clone of the parent.', nl(S)),
     'manifestsWritten': I, 'platformPacksReferenced': I, 'manifestsExisting': I, 'unreferenceablePacks': SA,
     'refsWritten': D('The refs this run wrote to the fork.', SA),
     'packsCopied': D('Parent packs copied to your own storage and listed first in their manifests.', I),
@@ -430,7 +432,7 @@ cmd('issue view', 'An issue, its comments, events and state.', {
 }, ['number', 'author', 'id', 'readable', 'state', 'open', 'labels', 'assignees'])
 cmd('issue create', 'A new issue.', {
     'status': E('created'), 'number': I, 'documentId': S, 'id': S, 'title': S, 'audience': AUD, 'letter': LETTER,
-    'resumed': B, 'cost': COST,
+    'resumed': B, 'url': D('Its web page; null in a private repository.', nl(S)), 'cost': COST,
 }, ['status', 'number', 'documentId'])
 cmd('pr edit', 'A pull request\'s title, body or metadata edited.', {
     'status': E('edited', 'unchanged'), 'pr': I, 'written': B, 'title': ANY, 'bodyChanged': B, 'changes': A(OBJ),
@@ -477,7 +479,7 @@ cmd('pr status', 'Your pull requests: the current branch\'s, the ones you opened
 }, ['repo', 'createdBy', 'needsReview'])
 cmd('pr create', 'A new pull request.', {
     'status': E('created'), 'number': I, 'documentId': S, 'id': S, 'title': S, 'baseRef': S, 'headRef': S, 'headOid': S,
-    'sourceRepoId': S, 'sourceRepo': S, 'draft': B, 'draftTransitionId': nl(S), 'resumed': B, 'codeOwners': ANY, 'cost': COST,
+    'sourceRepoId': S, 'sourceRepo': S, 'draft': B, 'draftTransitionId': nl(S), 'resumed': B, 'url': D('Its web page; null in a private repository.', nl(S)), 'codeOwners': ANY, 'cost': COST,
     'audience': AUD,
 }, ['status', 'number', 'documentId', 'baseRef', 'headRef'])
 cmd('pr list', 'A page of pull requests.', {

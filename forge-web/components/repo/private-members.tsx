@@ -26,6 +26,7 @@ import { plural, timeAgo } from '@/lib/view'
 import { ConsentMissingError, changeMemberRole, readMembershipsFresh, repoContractIds } from '@/lib/repo'
 import { ConsentCheck, CopyInviteButton, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { markInviteHandled } from '@/lib/view/home-invites'
+import { forgetRoleChange, withRoleChange } from '@/lib/view/role-changes'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { ROLE_LABEL, addBotText, grantableRoles, holdsMembersKey, membershipTitle } from '@/lib/rules/roles'
 import { namedAction } from '@/lib/spend-toast'
@@ -243,7 +244,8 @@ export function PrivateMembers({
   }
 
   const locked = write.context === null
-  const cannotRead = session.resolution.writeEpoch === null
+  // An add under a key someone left with is let through or refused, with the reason, by its own check.
+  const cannotRead = session.resolution.writeEpoch === null && (current === null || !session.resolution.keys.has(current))
 
   return (
     <div className="space-y-3" data-testid="private-members">
@@ -378,6 +380,7 @@ export function PrivateMembers({
               // what would refuse the add after a promotion's first saves, checked before any is made
               if (role === 'maintainer') await precheckAdd(context, trimmed, role)
             })
+            if (identity !== null) void forgetRoleChange(network, identity, repo.repoId, trimmed)
             if (role === 'maintainer') onMaintainer?.(trimmed, true)
             setMemberId('')
             setAwaiting(null)
@@ -431,7 +434,10 @@ export function PrivateMembers({
             await envFlow.run(async () => {
               await removePrivateMember(context, leaving.member, leaving.role, intent, (s) => setSteps((prev) => [...prev, stepText(s)]))
             })
-            if (identity !== null) void markInviteHandled(network, identity, repo.repoId, leaving.member)
+            if (identity !== null) {
+              void markInviteHandled(network, identity, repo.repoId, leaving.member)
+              void forgetRoleChange(network, identity, repo.repoId, leaving.member)
+            }
             if (leaving.role === 'maintainer') onMaintainer?.(leaving.member, false)
           } catch (e) {
             if (leaving.role === 'maintainer') await reportIfLeft(leaving.member)
@@ -469,7 +475,9 @@ export function PrivateMembers({
           try {
             await envFlow.run(
               async () => {
-                await changeMemberRole(context.sdk, context.auth, repo, member, from, to, intent, context.ops, context.environmentsPlanned)
+                await withRoleChange(network, repo.ownerId, repo.repoId, member, from, to, (removing) =>
+                  changeMemberRole(context.sdk, context.auth, repo, member, from, to, intent, context.ops, context.environmentsPlanned, removing),
+                )
               },
               async () => {
                 if (to === 'maintainer') await precheckAdd(context, member, to)

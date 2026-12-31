@@ -60,14 +60,21 @@ pub fn parse(
             // `dg issue view abc` in a clone: as typed, `abc` was the repository and the
             // number was missing; with the clone's repository, `abc` is a bad number. That
             // is the error to show (QW3-069), not "<NUMBER> was not provided".
-            Some(Err(retried)) if is_missing_argument(&e) && is_bad_value(&retried) => Err(retried),
+            // Likewise what is still missing once the clone's repository is in its slot:
+            // `dg issue comment 3` lacks its `--body`, not `<NUMBER>`.
+            Some(Err(retried))
+                if is_missing_argument(&e)
+                    && (is_bad_value(&retried) || is_missing_argument(&retried)) =>
+            {
+                Err(retried)
+            }
             _ => Err(e),
         },
     }
 }
 
 /// Whether clap refused the line for a required argument it did not get.
-fn is_missing_argument(e: &clap::Error) -> bool {
+pub fn is_missing_argument(e: &clap::Error) -> bool {
     e.kind() == clap::error::ErrorKind::MissingRequiredArgument
 }
 
@@ -314,6 +321,53 @@ pub fn usage_line(args: &[OsString], in_clone: bool) -> Option<String> {
         usage = usage.replacen(" <REPO>", " [REPO]", 1);
     }
     Some(usage.trim().to_string())
+}
+
+/// Whether the subcommand `args` name takes the current clone's repository when none is named.
+pub fn takes_clone_repo(args: &[OsString]) -> bool {
+    repo_slot(&built(), args).is_some()
+}
+
+/// Whether the repository's place in `args` holds an issue or pull request number: the
+/// repository was left out, not the number (`dg issue view 3` outside a clone).
+pub fn number_for_repo(args: &[OsString]) -> bool {
+    explicit_repo(args).is_none()
+        && repo_slot(&built(), args)
+            .and_then(|(_, given)| given)
+            .is_some_and(|g| is_number(&g))
+}
+
+/// The deepest command `args` name (`dg issue comment 3` → `dg issue comment`; `dg` for none),
+/// whose `--help` a usage error points at.
+pub fn command_path(args: &[OsString]) -> String {
+    let root = built();
+    leaf(&root, args)
+        .and_then(clap::Command::get_bin_name)
+        .unwrap_or("dg")
+        .to_string()
+}
+
+/// What to run instead of `word`, typed where a `dg` command goes: what `gh` and `git` users,
+/// and anyone guessing, reach for first.
+pub fn command_tip(args: &[OsString], word: &str) -> Option<&'static str> {
+    if leaf(&built(), args).is_some() {
+        return None;
+    }
+    Some(match word {
+        "login" | "signin" | "sign-in" => "`dg auth login` signs in",
+        "logout" | "signout" | "sign-out" => "`dg auth logout` signs out",
+        "signup" | "sign-up" | "register" => "`dg auth new` creates an identity",
+        "status" | "whoami" => "`dg auth status` shows who you are signed in as; `dg issue status` and `dg pr status` show what concerns you",
+        "balance" => "`dg auth balance` shows your balance",
+        "clone" => "`dg repo clone <owner>/<name>` clones a repository",
+        "fork" => "`dg repo fork <owner>/<name>` forks a repository",
+        "create" | "new" => "`dg init` publishes this directory's git repository; `dg repo create <name>` makes an empty one",
+        "issues" => "`dg issue list` lists issues",
+        "prs" | "pull" | "pulls" => "`dg pr list` lists pull requests; `git pull` updates a clone",
+        "repos" => "`dg repo list` lists your repositories",
+        "push" | "fetch" => "git does that: `git push`, `git fetch`",
+        _ => return None,
+    })
 }
 
 /// A pointer for an option `dg` spells another way than `gh` (QW4-066: `--method squash` was

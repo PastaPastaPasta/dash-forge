@@ -30,6 +30,7 @@ import { Author } from '@/components/author'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EncryptionKeyPanel } from '@/components/encryption-key-panel'
+import { writeBlockReason } from '@/lib/repo/private-writes'
 import { NO_KEY_SHARED_TEXT } from '@/lib/repo/members-writes'
 import { ENCRYPTION_KEY_ELSEWHERE, ENCRYPTION_KEY_OTHER_APPROVAL } from '@/lib/auth/encryption-key'
 
@@ -123,7 +124,10 @@ function MemberAlerts({ home, session }: { home: RepoHome; session: PrivateSessi
   const closed = currentBurned(r)
   // Wrapped to this reader, but only to keys this browser does not hold: say which way to get one.
   const missing = session.missingKey ?? null
-  const cannotReadCurrent = r.currentEpoch !== null && r.writeEpoch === null && !closed && missing === null
+  const cannotReadCurrent = r.currentEpoch !== null && !r.keys.has(r.currentEpoch) && !closed && missing === null
+  // Someone who left still has the key: a maintainer's repair note names them.
+  const exposed = !maintainer && !closed && !cannotReadCurrent && missing === null ? writeBlockReason(r) : null
+  const open = home.repo.visibility === 'public'
   const repair = identity === null ? null : planRepair(session, identity, home.repo.forge)
   const parts: JSX.Element[] = []
   if (alerts.length > 0) {
@@ -157,10 +161,17 @@ function MemberAlerts({ home, session }: { home: RepoHome; session: PrivateSessi
       </Note>,
     )
   }
+  if (exposed !== null) {
+    parts.push(
+      <Note key="exposed" tone="caution" icon={<KeyRound className="h-4 w-4 text-caution-700 dark:text-caution-400" aria-hidden />} testId="private-exposed">
+        {open ? "The key to this repo's members-only content reached someone who is no longer a member; nothing members-only can be written until a maintainer runs Repair." : exposed}
+      </Note>,
+    )
+  }
   if (closed && !maintainer) {
     parts.push(
       <Note key="closed" tone="caution" icon={<KeyRound className="h-4 w-4 text-caution-700 dark:text-caution-400" aria-hidden />} testId="private-closed">
-        Key epoch {r.currentEpoch} is closed, so nothing new can be written until a maintainer rotates the key from this repo&apos;s page.
+        Key epoch {r.currentEpoch} is closed, so nothing {open ? 'members-only' : 'new'} can be written until a maintainer rotates the key from this repo&apos;s page.
       </Note>,
     )
   }

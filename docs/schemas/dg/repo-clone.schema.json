@@ -17,7 +17,11 @@
     "network": {
       "type": "string"
     },
-    "gitConfig": {}
+    "gitConfig": {},
+    "empty": {
+      "type": "boolean",
+      "description": "Whether nothing was cloned: no branch or tag you can read yet."
+    }
   },
   "required": [
     "schemaVersion",

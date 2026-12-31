@@ -686,7 +686,7 @@ fn shown(path: &str) -> String {
 }
 
 /// `path` as one shell word: as is when it is plain, else single-quoted.
-fn shell_word(path: &str) -> String {
+pub(crate) fn shell_word(path: &str) -> String {
     let plain = !path.is_empty()
         && path
             .bytes()

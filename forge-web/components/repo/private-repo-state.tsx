@@ -92,14 +92,18 @@ export function PrivateRepoState({
 function SignedOutNote(): JSX.Element {
   const { locked, resuming, vaultsLoaded } = useAuth()
   const openLogin = useUiStore((s) => s.openLogin)
+  // The invitation above asks already, and leads to the same sheet.
+  const asked = useUiStore((s) => s.pageSignIn)
   return (
     <div className="space-y-3" data-testid="private-signed-out">
       <p className="text-dense text-anvil-700 dark:text-anvil-200">
-        {locked
+        {asked
+          ? 'Private: contents are encrypted for members.'
+          : locked
           ? 'Private: contents are encrypted for members. Your session is locked: unlock to read it if you are one.'
           : 'Private: contents are encrypted for members. Sign in to read it if you are one.'}
       </p>
-      {locked || resuming || !vaultsLoaded ? (
+      {asked ? null : locked || resuming || !vaultsLoaded ? (
         <SignInButton size="sm" />
       ) : (
         // Says why the sheet opened, and has Import keep the encryption key (QW2-016).

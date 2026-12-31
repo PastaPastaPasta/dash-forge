@@ -28,6 +28,7 @@ import { usePrivateWrite } from '@/hooks/use-private-write'
 import { ResolvedPerson } from '@/components/repo/resolved-person'
 import { AcceptSelfLink, ConsentCheck, CopyInviteButton, INVITE_PARAM, Invitations, mayAdd, useInviteAccepted } from '@/components/repo/invite-banner'
 import { INVITEE_PARAM, markInviteHandled } from '@/lib/view/home-invites'
+import { forgetRoleChange, withRoleChange } from '@/lib/view/role-changes'
 import { useDpnsName } from '@/hooks/use-dpns-name'
 import { MembersContentSetting, RemovalReads, useMembersKeyBlock } from '@/components/repo/audience'
 import type { Membership, Role as MemberRole } from '@/lib/rules/v2'
@@ -231,7 +232,10 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     try {
       await envFlow.run(async () => {
         if (action.kind === 'change') {
-          const changed = await changeMemberRole(sdk, signer, repo, action.member, action.role, action.to, intent, ops, planned).catch(consentMissing)
+          const { member, role: from, to } = action
+          const changed = await withRoleChange(network, repo.ownerId, repo.repoId, member, from, to, (removing) =>
+            changeMemberRole(sdk, signer, repo, member, from, to, intent, ops, planned, removing),
+          ).catch(consentMissing)
           setNoKeyYet(changed.keyShared === false ? action.member : null)
         } else if (action.kind === 'grant') {
           const granted = await grantMember(sdk, signer, repo, action.member, action.role, intent, ops, planned).catch(consentMissing)
@@ -256,10 +260,14 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       return
     }
     // Their consent stands after a removal: the home stops listing it as someone ready to join.
-    if (action.kind === 'revoke' && identity !== null) void markInviteHandled(network, identity, repo.repoId, action.member)
+    if (action.kind === 'revoke' && identity !== null) {
+      void markInviteHandled(network, identity, repo.repoId, action.member)
+      void forgetRoleChange(network, identity, repo.repoId, action.member)
+    }
     if (action.kind === 'change') {
       setChanging(null)
     } else if (action.kind === 'grant') {
+      if (identity !== null) void forgetRoleChange(network, identity, repo.repoId, action.member)
       setAwaiting(null)
       setMemberId('')
     }

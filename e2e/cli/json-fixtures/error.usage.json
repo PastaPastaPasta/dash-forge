@@ -11,12 +11,13 @@
   "stdout": {
     "error": {
       "code": "E201",
-      "message": "invalid arguments",
-      "cause": "the following required arguments were not provided: <REPO> <NUMBER>",
+      "message": "which repository?",
+      "cause": "this directory is not a clone of a Dash Forge repository, and none was named",
       "fix": [
-        "see `dg --help` or `dg <command> --help`"
+        "name it: `dg issue view <owner>/<name>`, or run this inside a clone (`dg repo clone <owner>/<name>`)",
+        "see `dg issue view --help`"
       ],
-      "note": null,
+      "note": "also missing: <NUMBER>",
       "docs": "https://github.com/PastaPastaPasta/dash-forge/blob/master/docs/errors.md#e201",
       "exitCode": 2
     },

@@ -88,6 +88,8 @@ let consentListCalls = 0
 import { POLL_FIRST_MS as INVITES_POLL_MS, POLL_MAX_MS as INVITES_POLL_MAX_MS } from '@/hooks/use-poll-while-visible'
 import { ConsentCheck, CopyInviteButton, InviteBanner, Invitations, invitedRole, useInviteAccepted } from './invite-banner'
 import { useUiStore } from '@/hooks/use-ui-store'
+import { withRoleChange } from '@/lib/view/role-changes'
+import { resetMemoryStores } from '@/lib/idb'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -116,6 +118,7 @@ beforeEach(async () => {
   freshReads = 0
   shareAt = null
   marks = {}
+  resetMemoryStores()
   Object.assign(opened, { repos: [], toasts: [], seen: [] })
   owner.orgName = null
   host = document.createElement('div')
@@ -153,6 +156,12 @@ describe('the invite link, signed out (QW2-012)', () => {
     await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
     expect(useUiStore.getState().loginOpen).toBe(true)
     expect(useUiStore.getState().loginIntent?.action).toBe('accept this invitation')
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBeUndefined()
+    // a private repo's sheet keeps the encryption key by default, as the button it replaces did
+    act(() => root.render(<InviteBanner repo={{ ...repo, visibility: 'private' }} />))
+    await flush()
+    await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBe(true)
     act(() => useUiStore.getState().closeLogin())
   })
 
@@ -160,6 +169,15 @@ describe('the invite link, signed out (QW2-012)', () => {
     auth = signedOut({ locked: true, lockedIdentity: ME })
     await render()
     expect(q('invite-sign-in')?.textContent).toBe('Unlock to accept')
+    // the one highlighted button: the header's steps back while the banner asks
+    expect(useUiStore.getState().pageSignIn).toBe(true)
+    // unlocking needs no word on which key to sign in with, in a private repo either
+    act(() => root.render(<InviteBanner repo={{ ...repo, visibility: 'private' }} />))
+    await flush()
+    await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
+    expect(useUiStore.getState().loginIntent?.action).toBe('accept this invitation')
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBeUndefined()
+    act(() => useUiStore.getState().closeLogin())
     auth = signedOut({ resuming: true })
     await render()
     expect(q('invite-banner-signed-out')).toBeNull()
@@ -170,6 +188,7 @@ describe('the invite link, signed out (QW2-012)', () => {
     auth = signedOut({ locked: true, lockedIdentity: OWNER })
     await render()
     expect(q('invite-banner-signed-out')).toBeNull()
+    expect(useUiStore.getState().pageSignIn).toBe(false)
   })
 })
 
@@ -398,6 +417,58 @@ describe("the owner's pending invitations while Settings is open", () => {
     await flush()
     expect(lists(INVITEE)).toBe(true)
     expect(q('handled-invites')).toBeNull()
+    const row = host.querySelector(`[data-testid="pending-invites"] [data-identity="${INVITEE}"]`)
+    await act(async () => [...row!.querySelectorAll('button')].find((b) => b.textContent?.includes('Dismiss'))!.click())
+    await flush()
+    expect(lists(INVITEE)).toBe(false)
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
+  it('offers to finish a role change that stopped midway, or to leave them removed', async () => {
+    consentLists = [[INVITEE, OTHER]]
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await withRoleChange('devnet', ME, 'R', INVITEE, 'reader', 'triage', async (removing) => {
+      await removing()
+      throw new Error('the tab closed')
+    }).catch(() => undefined)
+    const picked: string[][] = []
+    act(() => root.render(<Invitations repo={ownerRepo} members={[]} awaiting={null} disabled={false} role="writer" onPick={(id, r) => picked.push([id, r])} />))
+    await flush()
+    expect(q('unfinished-role-change')?.getAttribute('data-identity')).toBe(INVITEE)
+    expect(q('unfinished-role-change')?.textContent).toContain('Read to Triage')
+    expect(q('handled-invites')).toBeNull()
+    expect(lists(INVITEE)).toBe(false)
+    await act(async () => (q('finish-role-change') as HTMLButtonElement).click())
+    expect(picked).toEqual([[INVITEE, 'triage']])
+    await act(async () => (q('leave-removed') as HTMLButtonElement).click())
+    await flush()
+    expect(q('unfinished-role-changes')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
+  it('lets a finished role change go, so a later removal elsewhere reads as one', async () => {
+    consentLists = [[INVITEE]]
+    await withRoleChange('devnet', ME, 'R', INVITEE, 'reader', 'triage', async (removing) => {
+      await removing()
+      throw new Error('the tab closed')
+    }).catch(() => undefined)
+    // added back, with nobody else waiting
+    await renderInvitations([INVITEE])
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await renderInvitations([])
+    expect(q('unfinished-role-changes')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
+  })
+
+  it('dismisses someone ready to add, signing nothing', async () => {
+    consentLists = [[INVITEE]]
+    await renderInvitations([])
+    expect(lists(INVITEE)).toBe(true)
+    marks = { [`R:${INVITEE}`]: CONSENTED_AT + 1 }
+    await act(async () => (q('dismiss-invite') as HTMLButtonElement).click())
+    await flush()
+    expect(q('pending-invites')).toBeNull()
+    expect(q('handled-invites')?.textContent).toContain('Removed or dismissed (1)')
   })
 
   it('backs off while nothing new turns up, and starts over when something does', async () => {
@@ -460,7 +531,7 @@ describe('a pending invitation picks its own role (QW4-034)', () => {
     await flush()
     expect(q('pending-invites')?.querySelector('h5')?.textContent).toBe('Ready to add')
     const row = q('pending-invite')!
-    const trigger = row.querySelector<HTMLButtonElement>('button')!
+    const trigger = row.querySelector<HTMLButtonElement>('button[aria-haspopup]')!
     expect(trigger.textContent).toBe('Add as…')
     expect(trigger.disabled).toBe(false)
     expect(row.querySelector('select')).toBeNull()
