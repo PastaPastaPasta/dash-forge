@@ -2393,16 +2393,12 @@ fn unborn_default_note(
         return None;
     }
     let (from, first) = branches.next()?;
-    // git reads a short destination as a branch only when the source is one
-    let (from, onto) = match from.strip_prefix("refs/heads/") {
-        Some(branch) => (branch, default.to_string()),
-        None => (from.as_str(), format!("refs/heads/{default}")),
-    };
     let quoted = crate::secret_scan::shell_word;
-    let refspec = format!("{}:{}", quoted(from), quoted(&onto));
+    // full names: a tag may share the branch's, and a source that is no branch says no kind
+    let refspec = format!("{}:refs/heads/{}", quoted(from), quoted(default));
     let to = remote
         .filter(|r| !r.is_empty() && !r.contains("://"))
-        .map_or_else(|| repo.remote_url(), str::to_string);
+        .map_or_else(|| repo.remote_url(), quoted);
     let repo = repo.display();
     let first = &crate::secret_scan::shell_word(first);
     let default = &crate::secret_scan::shell_word(default);
@@ -7630,10 +7626,13 @@ mod tests {
             note.contains("`dg repo edit o/r --default-branch master`"),
             "{note}"
         );
-        assert!(note.contains("`git push origin master:main`"), "{note}");
+        assert!(
+            note.contains("`git push origin refs/heads/master:refs/heads/main`"),
+            "{note}"
+        );
         let renamed = of(&["refs/heads/topic:refs/heads/review"], "origin").unwrap();
         assert!(
-            renamed.contains("`git push origin topic:main`")
+            renamed.contains("`git push origin refs/heads/topic:refs/heads/main`")
                 && renamed.contains("--default-branch review"),
             "{renamed}"
         );
@@ -7642,6 +7641,8 @@ mod tests {
             detached.contains("`git push origin HEAD:refs/heads/main`"),
             "{detached}"
         );
+        let odd = of(&["refs/heads/master"], "team&work").unwrap();
+        assert!(odd.contains("git push 'team&work' refs/"), "{odd}");
         // a members-only branch's name goes in no command that would publish it
         let planned = |dst: &str, audience| Planned {
             spec: PushSpec {
@@ -7671,7 +7672,10 @@ mod tests {
         assert!(super::public_branches(&plan[..1], &moved[..1]).is_empty());
         // pushed to an address rather than a named remote
         let note = of(&["refs/heads/master"], "dash://o/r").unwrap();
-        assert!(note.contains("`git push dash://o/r master:main`"), "{note}");
+        assert!(
+            note.contains("`git push dash://o/r refs/heads/master:refs/heads/main`"),
+            "{note}"
+        );
         for pushed in [
             &["refs/heads/main"][..],
             &["refs/heads/dev", "refs/heads/main"][..],

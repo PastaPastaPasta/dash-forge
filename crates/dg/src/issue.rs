@@ -1272,6 +1272,10 @@ async fn create(
 ) -> Result<()> {
     let s = Session::open_for_write(ctx, repo, "issue not created").await?;
     s.refuse_if_banned("issue not created").await?;
+    // One `Collab` for the command: the audience it asks for applies to every write it makes.
+    let collab = s.collab();
+    let crate::audience::Requested { audience, to } =
+        crate::audience::requested(&s.client, &collab, &s.repo, ask, None, None).await?;
     let (title, body) = if let Some(t) = title {
         (t.to_string(), body)
     } else {
@@ -1279,10 +1283,6 @@ async fn create(
         (title, if ask_body { typed } else { body })
     };
     let (title, body) = (title.as_str(), body.as_str());
-    // One `Collab` for the command: the audience it asks for applies to every write it makes.
-    let collab = s.collab();
-    let crate::audience::Requested { audience, to } =
-        crate::audience::requested(&s.client, &collab, &s.repo, ask, None, None).await?;
     let planned = crate::long_body::Planned::new(
         &s.repo,
         forge_core::collab::long_body::BodyField::Issue { title },

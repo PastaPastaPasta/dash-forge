@@ -17,7 +17,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import type { ForgeIds } from '../deployments'
 import { resetMemoryStores } from '../idb'
 import { BACKFILL_MS, clearInbox, loadItems, markRead, threadKey, type Subscriptions } from './inbox'
-import { NODE_LAG_MS, accessAnswered, awaitAccess, joinItem, pollJoinRequests } from './inbox-members'
+import { MEMBER_READ_MAX, NODE_LAG_MS, accessAnswered, awaitAccess, joinItem, pollJoinRequests } from './inbox-members'
 
 const NOW = 1_800_000_000_000
 const sdk = {} as EvoSDK
@@ -93,6 +93,13 @@ describe('accessAnswered', () => {
     chain.mine = ['R']
     chain.mineAt = NOW + 1_000
     expect(await ask(subs({ droppedRepos: 1 }))).toBe(true)
+  })
+
+  it('asks once, not on every poll, about a role past the memberships the subscriptions read', async () => {
+    chain.mine = Array.from({ length: MEMBER_READ_MAX + 1 }, (_, i) => `R${i}`)
+    chain.mineAt = NOW + 1_000
+    expect(await ask(subs({ droppedRepos: 1 }))).toBe(true)
+    expect(await ask(subs({ droppedRepos: 1, at: NOW + 2_000 }))).toBe(false)
   })
 
   it('asks for a refresh when I was added, until the subscriptions hold the repo', async () => {

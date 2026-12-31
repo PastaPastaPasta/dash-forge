@@ -69,13 +69,18 @@ export async function awaitAccess(network: Network, me: string, repoId: string, 
 /** How far behind the subscriptions' own time a node they were read from may have been. */
 export const NODE_LAG_MS = 5 * 60_000
 
+/** How many memberships the subscriptions read at most (`listReposByOwner`). */
+export const MEMBER_READ_MAX = 50
+
 /** Repos whose subscription says I am a member of someone else's: where my role can change. */
 const ROLE_REASONS: ReadonlySet<string> = new Set(['maintainer', 'writer', 'triage', 'reader', 'bot'])
 
 /** Whether `mine` holds a role given since `subs` were computed (a role change is a new document). */
 function roleGivenSince(subs: Subscriptions, me: string, mine: readonly { readonly repoId: string; readonly createdAt: number; readonly addedBy: string }[]): boolean {
+  // past the repos the subscriptions read, a role can be missing from them for good: ask about it once
+  const since = subs.at - (mine.length > MEMBER_READ_MAX ? 0 : NODE_LAG_MS)
   const told = new Map((subs.grants ?? []).map((g) => [g.repo.id, g.at]))
-  return mine.some((r) => r.addedBy !== me && r.createdAt > subs.at - NODE_LAG_MS && r.createdAt > (told.get(r.repoId) ?? -Infinity))
+  return mine.some((r) => r.addedBy !== me && r.createdAt > since && r.createdAt > (told.get(r.repoId) ?? -Infinity))
 }
 
 /**

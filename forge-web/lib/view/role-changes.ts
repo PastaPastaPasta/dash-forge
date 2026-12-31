@@ -75,7 +75,7 @@ export async function withRoleChange<T>(
   running.add(run)
   try {
     const manager = locks()
-    return await (manager === undefined ? make() : manager.request(run, { ifAvailable: true }, make))
+    return await (manager === undefined ? make() : manager.request(run, { mode: 'shared' }, make))
   } finally {
     running.delete(run)
   }

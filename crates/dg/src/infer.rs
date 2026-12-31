@@ -331,9 +331,10 @@ pub fn takes_clone_repo(args: &[OsString]) -> bool {
 /// Whether the repository's place in `args` holds an issue or pull request number: the
 /// repository was left out, not the number (`dg issue view 3` outside a clone).
 pub fn number_for_repo(args: &[OsString]) -> bool {
-    repo_slot(&built(), args)
-        .and_then(|(_, given)| given)
-        .is_some_and(|g| is_number(&g))
+    explicit_repo(args).is_none()
+        && repo_slot(&built(), args)
+            .and_then(|(_, given)| given)
+            .is_some_and(|g| is_number(&g))
 }
 
 /// The deepest command `args` name (`dg issue comment 3` → `dg issue comment`; `dg` for none),

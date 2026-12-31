@@ -3490,6 +3490,7 @@ mod tests {
         };
         assert!(given("dg issue view 3"));
         assert!(!given("dg issue view o/r") && !given("dg issue view"));
+        assert!(!given("dg issue view -R 2026") && !given("dg issue view --repo=2026"));
     }
 
     /// QW3-069: a non-number where an issue or PR number goes says so.

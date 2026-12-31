@@ -2903,10 +2903,15 @@ async fn merge(ctx: &Ctx, a: &crate::PrMergeArgs) -> Result<()> {
             println!("✓ merged PR #{number} ({})", short(&merge_oid));
         }
         println!("  cost: {}", cost_line(spent, price));
-        if merged && crate::infer::repo_from_clone() {
+        let remote = crate::storage::dash_remote_name()
+            .filter(|_| merged && crate::infer::repo_from_clone());
+        if let Some(remote) = remote {
+            let base = short_branch_name(&view.merge_base.ref_name);
             println!(
-                "  next: `git pull` on {} brings the merge into this clone",
-                safe(short_branch_name(&view.merge_base.ref_name))
+                "  next: on {}, `git pull {} {}` brings the merge into this clone",
+                safe(base),
+                crate::storage_wizard::shell_word(&remote),
+                crate::storage_wizard::shell_word(base)
             );
         }
     });
