@@ -1922,19 +1922,27 @@ export async function changeMemberRole(
   if (from === to) throw new Error(`they are already a ${to}`)
   await assertGrantable(sdk, repo, to)
   await writerRoleData(sdk, repo, to)
+  let resuming = false
   if (memberDocOf(from) !== memberDocOf(to)) {
     const other = await findMembership(sdk, repo, to, memberId)
     // On a repo with members-only content a maintainer's demotion and a promotion to maintainer
     // both write the new role first: one that stands already is an interrupted change resuming,
     // and goes on (to the removal of the maintainer role, or of the writer document).
-    const resuming = keyed !== null && (from === 'maintainer' || to === 'maintainer') && other?.role === to
+    resuming = keyed !== null && (from === 'maintainer' || to === 'maintainer') && other?.role === to
     if (other !== null && !resuming) throw new MemberRoleTakenError(memberId, other.role)
   }
   if ((await findConsent(sdk, repo, memberId)) === null) throw new ConsentMissingError(memberId)
   // The document being replaced must still hold `from` (another tab may have changed it already).
   const current = await findMembership(sdk, repo, from, memberId)
-  if (current === null || current.role !== from) {
-    throw new Error(`they are no longer a ${from} here (their role changed meanwhile); reload the members and try again`)
+  // One whose old role is gone while the new one stands is a change that stopped before its last
+  // step: it goes on to it. So does one to a role without the key, for its key change.
+  const keyChangeLeft = keyed !== null && holdsMembersKey(from) && !holdsMembersKey(to) && current?.role === to
+  if (current === null ? !resuming : current.role !== from && !keyChangeLeft) {
+    const changed = `they are no longer a ${from} here (their role changed meanwhile)`
+    if (current === null && keyed !== null && holdsMembersKey(from)) {
+      throw new Error(`${changed}. If this change was interrupted, the key they held may not have changed. ${keyed.flows.rotateByHand(repo)}. Then reload the members and try again`)
+    }
+    throw new Error(`${changed}; reload the members and try again`)
   }
   // As the add refuses them: in a private repo a role without the key reads nothing.
   if (keyed !== null && !holdsMembersKey(from) && holdsMembersKey(to)) {
@@ -1965,32 +1973,34 @@ export async function changeMemberRole(
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)
     return keyedResult()
   }
-  await removing?.()
-  await revokeMembershipDoc(sdk, auth, repo, memberId, from)
-  let granted: WriteResult
-  try {
-    // A node a block behind may still list the deleted document: wait until it is gone before the
-    // add, which would otherwise read it as a membership they already hold.
-    if (memberDocOf(from) === memberDocOf(to)) {
-      await retryWhileMissing(async () => {
-        const held = await findMembership(sdk, repo, to, memberId)
-        return held === null || held.id !== current.id ? true : null
-      }, CONSENT_LAG_RETRIES + 2)
+  let granted: WriteResult = keyedResult()
+  if (!keyChangeLeft) {
+    await removing?.()
+    await revokeMembershipDoc(sdk, auth, repo, memberId, from)
+    try {
+      // A node a block behind may still list the deleted document: wait until it is gone before the
+      // add, which would otherwise read it as a membership they already hold.
+      if (memberDocOf(from) === memberDocOf(to)) {
+        await retryWhileMissing(async () => {
+          const held = await findMembership(sdk, repo, to, memberId)
+          return held === null || held.id !== current?.id ? true : null
+        }, CONSENT_LAG_RETRIES + 2)
+      }
+      granted = await grantMembershipDoc(sdk, auth, repo, memberId, to, intent)
+    } catch (e) {
+      const reason = keyed?.flows.reasonOf(e) ?? (e instanceof Error ? e.message : String(e))
+      // They are no member now, yet hold its current key.
+      // It is rotated away from them at once; never left with them silently.
+      if (keyed !== null && holdsMembersKey(from)) {
+        const key = repo.visibility === 'private' ? "the repo's key" : 'the members-only key'
+        const rotated = await keyed.flows
+          .rotateRepoKey(keyed.c, [memberId], `${intent ?? `members:role:${memberId}`}:rotate-after-failed-add`)
+          .then(() => `${key} was changed so they cannot read what is posted next`)
+          .catch((r: unknown) => `they may still hold ${key}: its change wasn't confirmed (${keyed.flows.reasonOf(r)}). ${keyed.flows.rotateByHand(repo)}`)
+        throw new keyed.flows.PrivateMembersError(`their ${from} role was removed, but adding them as ${to} failed (${reason}); ${rotated}. Add them again as ${to} below; they don't need a new invite`)
+      }
+      throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); add them again as ${to} below, they don't need a new invite`)
     }
-    granted = await grantMembershipDoc(sdk, auth, repo, memberId, to, intent)
-  } catch (e) {
-    const reason = e instanceof Error ? e.message : String(e)
-    // They are no member now, yet hold its current key.
-    // It is rotated away from them at once; never left with them silently.
-    if (keyed !== null && holdsMembersKey(from)) {
-      const key = repo.visibility === 'private' ? "the repo's key" : 'the members-only key'
-      const rotated = await keyed.flows
-        .rotateRepoKey(keyed.c, [memberId], `${intent ?? `members:role:${memberId}`}:rotate-after-failed-add`)
-        .then(() => `${key} was changed so they cannot read what is posted next`)
-        .catch((r: unknown) => `a key rotation is pending: they still hold ${key} until a maintainer runs Repair (${r instanceof Error ? r.message : String(r)})`)
-      throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); ${rotated}. Add them again as ${to} below; they don't need a new invite`)
-    }
-    throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); add them again as ${to} below, they don't need a new invite`)
   }
   if (keyed !== null) {
     const base = intent ?? `members:role:${memberId}`
@@ -2003,7 +2013,9 @@ export async function changeMemberRole(
     if (held && !holdsNow) {
       await keyed.flows.rotateRepoKey(keyed.c, [memberId], `${base}:rotate`, (s) => {
         if (s.kind === 'postKeys' && s.sent.sent.includes(memberId)) sent = true
-      }, [{ identity: memberId, role: from }])
+      }, [{ identity: memberId, role: from }]).catch((e: unknown) => {
+        throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but the change of the key they held wasn't confirmed (${keyed.flows.reasonOf(e)}), so they may still read what is written next. ${keyed.flows.rotateByHand(repo)}.`)
+      })
     }
     if (!held && holdsNow && !(await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`))) return { ...granted, keyShared: false }
     if (to === 'bot' && !sent) await keyed.flows.givePostKey(keyed.c, memberId, `${base}:post-key`)

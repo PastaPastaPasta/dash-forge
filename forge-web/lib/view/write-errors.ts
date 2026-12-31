@@ -209,13 +209,18 @@ function neededDetail(what: (has: string) => string, has: bigint | undefined, re
  */
 const NO_ANSWER = /failed to fetch|fetch failed|networkerror|network error|load failed|connection (?:refused|reset)|internet disconnected|\bunavailable\b|deadline exceeded|timed out|timeout/i
 
-/** A write that could not reach Platform ({@link NO_ANSWER}). */
+/** Whether `e` is a failure no node answered ({@link NO_ANSWER}). */
+export const isNoAnswer = (e: unknown): boolean => isUnreachableError(e) && NO_ANSWER.test(errorMessage(e, ''))
+
+/** A write that could not reach Platform ({@link isNoAnswer}). */
 export const UNREACHABLE_WRITE = "Couldn't reach Dash Platform, so this change may not have been sent. Check your connection, then try again."
 
 export function writeFailure(e: unknown, context: WriteContext = {}): WriteFailure {
   const out = (message: string, sheet: TopUpReason | null = null): WriteFailure => ({ message, sheet })
   // Plain sentences of their own: may still land, was superseded, or another write holds the lock.
   if (e instanceof UnconfirmedWriteError || e instanceof SupersededWriteError || e instanceof WriterBusyError) return out(e.message)
+  // Says what landed and what is left, whatever the reason inside it reads like.
+  if (e instanceof Error && e.name === 'PrivateMembersError') return out(e.message)
   if (e instanceof KeyUnusableError) {
     const sheet = { blocker: KEY_BLOCKER[e.reason] }
     // Found before signing (nothing was sent). Only a key shown disabled was revoked: one not
@@ -251,6 +256,6 @@ export function writeFailure(e: unknown, context: WriteContext = {}): WriteFailu
   if (isNonceUsedError(e)) return out(refusalSentence(new ConsensusRefusal(INVALID_NONCE_CODE, '')))
   // Nothing answered (a transport error, "Failed to fetch"): say so, never the raw gRPC text. A
   // delete or replace whose read-back timed out may still land, so it says "may not".
-  if (isUnreachableError(e) && NO_ANSWER.test(errorMessage(e, ''))) return out(UNREACHABLE_WRITE)
+  if (isNoAnswer(e)) return out(UNREACHABLE_WRITE)
   return out(errorMessage(e, 'the write failed'))
 }
