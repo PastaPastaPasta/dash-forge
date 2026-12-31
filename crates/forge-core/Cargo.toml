@@ -116,10 +116,12 @@ keyring = "4"
 command-fds = "0.3"
 nix = { version = "0.31", features = ["fs"] }
 
+# `unlock_cache`: the kernel's session keyring, where a sealed key file stays unlocked for a while.
+[target.'cfg(target_os = "linux")'.dependencies]
+linux-keyutils = "0.2.5"
 # Only for `vendored-openssl` below. rs-sdk-trusted-context-provider enables reqwest's default
 # (native-tls) features, which on Linux link the system OpenSSL; this lets a release build
 # compile OpenSSL in statically instead.
-[target.'cfg(target_os = "linux")'.dependencies]
 openssl = { version = "0.10", optional = true }
 
 [features]

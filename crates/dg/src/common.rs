@@ -32,6 +32,10 @@ impl RepoRef {
     /// computer knows (an id, a DPNS name, an organization in `orgs.json`): one that can't is
     /// refused here, before a connection is made or a key unlocked.
     fn parse_with(s: &str, could_name: impl FnOnce(&str) -> bool) -> Result<Self> {
+        if let Some(refused) = web_address(s) {
+            return Err(refused.into());
+        }
+        let s = s.strip_prefix("dash://").unwrap_or(s);
         let Some((owner, name)) = s.split_once('/') else {
             if s.is_empty() {
                 return Err(invalid_ref(s, "the repository reference is empty"));
@@ -89,6 +93,35 @@ pub fn archived_refusal(repo: &str, action: &str) -> UserError {
         ))
         .fix("pass --allow-archived (Forge apps enforce archiving, not Platform)")
         .note("checked before anything was signed; nothing was written or paid")
+}
+
+/// E203 for a web address where a repository is named: what to pass instead. `dg repo clone`
+/// takes the address itself, so it never gets here with a repository's.
+fn web_address(input: &str) -> Option<UserError> {
+    use crate::web_url::Link;
+    let error = |why: &str| {
+        UserError::new(
+            codes::INVALID_REPO_REF,
+            format!("{:?} is a web address", crate::fmt::safe(input)),
+        )
+        .cause(why)
+    };
+    match crate::web_url::read(input) {
+        Link::No => None,
+        Link::Repo(r) => Some(error("this command takes `owner/name`").fix(format!(
+            "use `{} --network {}`",
+            crate::storage_wizard::shell_word(&r.repo),
+            r.network.key()
+        ))),
+        Link::NoRepo => Some(
+            error("that Forge page is not a repository's")
+                .fix("open the repository in the browser and copy its address, or use `owner/name`"),
+        ),
+        Link::Elsewhere => Some(
+            error("it is not on Forge")
+                .fix("clone it with `git clone`; to bring a GitHub or GitLab repository to Forge, open https://forge.dashhq.org/mirror"),
+        ),
+    }
 }
 
 /// E203 for an unusable `owner/name`.
@@ -612,12 +645,13 @@ enum MembersKeys {
     Locked,
 }
 
-/// Whether the key source `path` is a passphrase-sealed file (its passphrase is asked for when
-/// it is opened). A keychain entry or an inline key is not.
+/// Whether the key source `path` is a passphrase-sealed file whose passphrase is asked for when
+/// it is opened. A keychain entry, an inline key or a file still unlocked here is not.
 fn key_needs_passphrase(path: &std::path::Path) -> bool {
     std::fs::read_to_string(path)
         .map(zeroize::Zeroizing::new)
         .is_ok_and(|raw| forge_core::sealed::is_sealed(&raw))
+        && !forge_core::unlock_cache::is_unlocked(path)
 }
 
 /// What `identity_id` has paid since its balance was `before`: the balance read again, a few
@@ -701,6 +735,26 @@ mod tests {
         let r = RepoRef::parse("just-a-name").unwrap();
         assert!(r.owner.is_none());
         assert_eq!(r.name, "just-a-name");
+    }
+
+    #[test]
+    fn a_web_address_says_what_to_pass_and_a_dash_url_is_its_repository() {
+        let said = |input: &str| {
+            let e = RepoRef::parse_with(input, |_| true).unwrap_err();
+            let u = e
+                .downcast_ref::<forge_core::user_error::UserError>()
+                .unwrap();
+            assert_eq!(u.code, "E203", "{input}");
+            u.fix.join("\n")
+        };
+        assert!(
+            said("https://testnet-forge.dashhq.org/alice/project/issues/3")
+                .contains("`alice/project --network testnet`")
+        );
+        assert!(said("https://forge.dashhq.org/explore/").contains("copy its address"));
+        assert!(said("https://github.com/dashpay/dash").contains("git clone"));
+        let r = RepoRef::parse("dash://alice/project").unwrap();
+        assert_eq!((r.owner.as_deref(), &*r.name), (Some("alice"), "project"));
     }
 
     #[test]

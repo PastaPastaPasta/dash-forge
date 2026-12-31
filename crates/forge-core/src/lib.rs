@@ -92,6 +92,7 @@ pub mod storage;
 pub(crate) mod test_http;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod unlock_cache;
 pub mod user_error;
 pub mod user_sync;
 pub mod webhooks;

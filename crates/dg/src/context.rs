@@ -40,6 +40,9 @@ pub struct Ctx {
     /// The identity source's contents, once unlocked (a sealed file's passphrase is asked
     /// once per run). Handed to `git-remote-dash` over a pipe ([`crate::git::DashEnv`]).
     unlocked: std::sync::OnceLock<Secret>,
+    /// Ask for a sealed key's passphrase even while the file is unlocked
+    /// ([`forge_core::unlock_cache`]): this command writes the key itself out.
+    ask_passphrase: bool,
     /// Whether this run's `git-remote-dash` takes the handed key (`git remote-dash
     /// --check-key`, run once, before the first handoff).
     helper_ok: std::sync::OnceLock<bool>,
@@ -62,6 +65,39 @@ fn follows_repo_network(cmd: &crate::Command) -> bool {
             | Command::Repo(RepoCommand::Clone { .. } | RepoCommand::Create(_))
             | Command::Completions { .. }
     )
+}
+
+/// The web address `dg repo clone` was given, when it was given one.
+fn clone_link(cmd: &crate::Command) -> Option<crate::web_url::WebRepo> {
+    let crate::Command::Repo(crate::RepoCommand::Clone { repo, .. }) = cmd else {
+        return None;
+    };
+    match crate::web_url::read(repo) {
+        crate::web_url::Link::Repo(r) => Some(r),
+        _ => None,
+    }
+}
+
+/// A web address names its network as `--network` does; a `--network` that says another is
+/// refused rather than cloning a different repository of the same name.
+fn follow_link(flags: &mut NetworkSettings, link: &crate::web_url::WebRepo) -> Result<()> {
+    let of_link = link.network.key();
+    let asked = flags
+        .network
+        .clone()
+        .or_else(|| flags.devnet_name.as_ref().map(|_| "devnet".to_string()));
+    match asked {
+        Some(asked) if asked != of_link => Err(crate::errors::usage(format!(
+            "this link is to a repository on {of_link}, and --network says {asked}: leave \
+             --network out, or name the repository as `{}`",
+            link.repo
+        ))),
+        Some(_) => Ok(()),
+        None => {
+            flags.network = Some(of_link);
+            Ok(())
+        }
+    }
 }
 
 /// One stderr line when the resolved network's deployment is retired, at most once per
@@ -395,7 +431,7 @@ impl Ctx {
     /// Network: see [`stack`]. Identity: `--identity` > `DASH_FORGE_KEY` env > config
     /// default.
     pub fn resolve(cli: &Cli, config: &Config) -> Result<Self> {
-        let flags = NetworkSettings {
+        let mut flags = NetworkSettings {
             quorum_base_url: cli.quorum_url.clone(),
             ..NetworkSettings::from_flags(
                 cli.network.map(|n| n.kind().to_string()),
@@ -403,6 +439,9 @@ impl Ctx {
                 cli.dapi_addresses.clone(),
             )
         };
+        if let Some(link) = clone_link(&cli.command) {
+            follow_link(&mut flags, &link)?;
+        }
         let explicit = cli
             .identity
             .clone()
@@ -484,6 +523,10 @@ impl Ctx {
             stdin_tty: std::io::stdin().is_terminal(),
             allow_archived: cli.allow_archived,
             unlocked: std::sync::OnceLock::new(),
+            ask_passphrase: matches!(
+                cli.command,
+                crate::Command::Auth(crate::auth::AuthCommand::Export(_))
+            ),
             helper_ok: std::sync::OnceLock::new(),
             config_identity_id,
             source_facts: facts,
@@ -580,7 +623,11 @@ impl Ctx {
         if let Some(key) = self.unlocked.get() {
             return Ok(key);
         }
-        let key = BridgeIdentity::unlock_source(path)?;
+        let key = if self.ask_passphrase {
+            BridgeIdentity::unlock_source(path)?
+        } else {
+            BridgeIdentity::unlock_source_kept(path)?
+        };
         Ok(self.unlocked.get_or_init(|| key))
     }
 
@@ -735,6 +782,7 @@ impl Ctx {
             stdin_tty,
             allow_archived: false,
             unlocked: std::sync::OnceLock::new(),
+            ask_passphrase: false,
             helper_ok: std::sync::OnceLock::new(),
             config_identity_id: None,
         }
@@ -1118,6 +1166,32 @@ mod tests {
             .contains("stdin is not a terminal"));
         assert!(u.fix[0].contains("--yes"), "{:?}", u.fix);
         assert_eq!(u.note.as_deref(), Some("nothing was written"));
+    }
+
+    /// A pasted link chooses the network as `--network` does, and never against it.
+    #[test]
+    fn a_clone_link_names_its_network() {
+        let link = |cmd: &[&str]| {
+            use clap::Parser as _;
+            let cli = Cli::try_parse_from(cmd).unwrap();
+            let mut flags =
+                NetworkSettings::from_flags(cli.network.map(|n| n.kind().to_string()), None, None);
+            let link = clone_link(&cli.command);
+            link.map_or(Ok(()), |l| follow_link(&mut flags, &l))
+                .map(|()| flags.network)
+        };
+        let testnet = "https://testnet-forge.dashhq.org/alice/project";
+        assert_eq!(
+            link(&["dg", "repo", "clone", testnet]).unwrap().as_deref(),
+            Some("testnet")
+        );
+        assert!(link(&["dg", "repo", "clone", testnet, "--network", "testnet"]).is_ok());
+        let refused = link(&["dg", "repo", "clone", testnet, "--network", "mainnet"]).unwrap_err();
+        assert!(refused.to_string().contains("testnet"), "{refused:#}");
+        assert_eq!(
+            link(&["dg", "repo", "clone", "alice/project"]).unwrap(),
+            None
+        );
     }
 
     /// L-12: a read names its viewer without opening the key: a sealed file is never unsealed

@@ -345,6 +345,9 @@ impl Storer {
         let sealed_text = sealed::seal(text.expose().as_bytes(), pass.expose())?;
         keep_before_sealing(&path, pass, text, sealed_text.as_bytes(), slot)?;
         keystore::write_private_file(&path, sealed_text.as_bytes())?;
+        if slot == Slot::Main {
+            keystore::BridgeIdentity::keep_new_file(&sealed_text, pass);
+        }
         Ok(Stored::Sealed(path))
     }
 }
@@ -813,7 +816,7 @@ fn holds_master(raw: &str, opened: Option<&keystore::BridgeIdentity>) -> Option<
     parsed
         .as_ref()
         .or(opened)
-        .map(|b| b.master_key().is_some() || !b.mnemonic.expose().trim().is_empty())
+        .map(keystore::BridgeIdentity::holds_master)
 }
 
 /// A key this run opened from a file, with the file's bytes it was opened from.

@@ -28,6 +28,7 @@ use crate::publish::Report;
 use crate::storage_wizard::shell_word;
 
 pub use crate::publish::init;
+use crate::web_url::Link;
 use crate::{RepoBackendCommand, RepoCommand};
 use forge_core::rules::v2::Visibility;
 
@@ -115,6 +116,12 @@ pub async fn run(ctx: &Ctx, cmd: &RepoCommand) -> Result<()> {
 /// clone's git config, so `cd <dir> && git push` works in any shell (L-21). The helper does
 /// the cloning; its progress and errors go to the terminal as with a plain `git clone`.
 async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
+    // The link's network is this run's already (`Ctx::resolve`).
+    let link = crate::web_url::read(repo);
+    let repo = match &link {
+        Link::Repo(r) => r.repo.as_str(),
+        Link::No | Link::NoRepo | Link::Elsewhere => repo,
+    };
     let repo_ref = RepoRef::parse(repo)?;
     let Some(owner) = &repo_ref.owner else {
         return Err(crate::errors::usage(

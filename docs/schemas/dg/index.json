@@ -7,6 +7,7 @@
     "auth keys disable": "auth-keys-disable.schema.json",
     "auth keys list": "auth-keys-list.schema.json",
     "auth keys rotate": "auth-keys-rotate.schema.json",
+    "auth lock": "auth-lock.schema.json",
     "auth login": "auth-login.schema.json",
     "auth logout": "auth-logout.schema.json",
     "auth name register": "auth-name-register.schema.json",

@@ -741,6 +741,12 @@ fn wrong_passphrase(shown: &str, via: Option<&str>, runner: bool, err: Error) ->
     }
 }
 
+/// Said once the passphrase opened a key file that then stays unlocked for `minutes`.
+fn kept_note(minutes: u32) -> String {
+    let unit = if minutes == 1 { "minute" } else { "minutes" };
+    format!("unlocked for {minutes} {unit} in this login session (`dg auth lock` locks it now)")
+}
+
 /// Security levels acceptable for signing a document create/delete, in preference
 /// order. Document ops accept HIGH (spike S0.7); CRITICAL also works and is the
 /// fallback when a HIGH key is absent.
@@ -784,7 +790,17 @@ impl BridgeIdentity {
 
     /// [`Self::unlock_source`] with [`Self::load_from_file_with`]'s passphrase variables.
     pub fn unlock_source_with(path: impl AsRef<Path>, passphrase_envs: &[&str]) -> Result<Secret> {
-        let path = path.as_ref();
+        Self::unlock(path.as_ref(), passphrase_envs, false)
+    }
+
+    /// [`Self::unlock_source`] for everyday commands: a sealed limited key whose passphrase was
+    /// typed a moment ago in this login session opens without asking again
+    /// ([`crate::unlock_cache`]).
+    pub fn unlock_source_kept(path: impl AsRef<Path>) -> Result<Secret> {
+        Self::unlock(path.as_ref(), &[crate::sealed::PASSPHRASE_ENV], true)
+    }
+
+    fn unlock(path: &Path, passphrase_envs: &[&str], kept: bool) -> Result<Secret> {
         if let Some(inline) = path.to_str().filter(|s| s.starts_with(DFK1_PREFIX)) {
             // Refused here, with the format's own message, rather than later.
             Self::from_dfk1(inline)?;
@@ -818,15 +834,27 @@ impl BridgeIdentity {
                 .map_err(|e| Error::Io(format!("reading identity file {shown}: {e}")))?,
         );
         if crate::sealed::is_sealed(&raw) {
-            let pass = crate::sealed::passphrase_from(passphrase_envs, &shown, false)?;
+            let text_of = |plain: &[u8]| {
+                std::str::from_utf8(plain)
+                    .map(Secret::new)
+                    .map_err(|_| Error::Io("the sealed identity file does not hold text".into()))
+            };
             let via = crate::sealed::passphrase_env_in_use(passphrase_envs);
-            let plain = crate::sealed::open(&raw, pass.expose()).map_err(|e| {
+            // A passphrase in the environment is the caller's own answer: nothing is kept.
+            let kept = kept && via.is_none();
+            if let Some(plain) = kept.then(|| crate::unlock_cache::open(&raw)).flatten() {
+                return text_of(&plain);
+            }
+            let pass = crate::sealed::passphrase_from(passphrase_envs, &shown, false)?;
+            let (plain, key) = crate::sealed::open_keyed(&raw, pass.expose()).map_err(|e| {
                 let runner = passphrase_envs.contains(&crate::sealed::RUNNER_PASSPHRASE_ENV);
                 wrong_passphrase(&shown, via, runner, e)
             })?;
-            let text = std::str::from_utf8(&plain)
-                .map_err(|_| Error::Io("the sealed identity file does not hold text".into()))?;
-            return Ok(Secret::new(text));
+            let text = text_of(&plain)?;
+            if kept {
+                Self::keep(&raw, &text, &key);
+            }
+            return Ok(text);
         }
         if path.extension().is_some_and(|e| e == "key") {
             tracing::warn!(
@@ -834,6 +862,35 @@ impl BridgeIdentity {
             );
         }
         Ok(Secret::new(raw.as_str()))
+    }
+
+    /// Keep the sealed file `raw`, just written with a passphrase typed for it, unlocked as
+    /// opening it would ([`Self::unlock_source_kept`]): the next command does not ask for it again.
+    pub fn keep_new_file(raw: &str, passphrase: &Secret) {
+        if crate::sealed::passphrase_env_in_use(&[crate::sealed::PASSPHRASE_ENV]).is_some() {
+            return;
+        }
+        let Ok((plain, key)) = crate::sealed::open_keyed(raw, passphrase.expose()) else {
+            return;
+        };
+        if let Ok(text) = std::str::from_utf8(&plain).map(Secret::new) {
+            Self::keep(raw, &text, &key);
+        }
+    }
+
+    /// Keep `raw`, which holds `text`, unlocked with its `key`, unless it holds a full identity.
+    fn keep(raw: &str, text: &Secret, key: &crate::sealed::FileKey) {
+        if !Self::from_source_text(text.expose()).is_ok_and(|b| !b.holds_master()) {
+            return;
+        }
+        if let Some(minutes) = crate::unlock_cache::keep(raw, key) {
+            eprintln!("{}", kept_note(minutes));
+        }
+    }
+
+    /// Whether this holds a master key or recovery words.
+    pub fn holds_master(&self) -> bool {
+        self.master_key().is_some() || !self.mnemonic.expose().trim().is_empty()
     }
 
     /// Parse what a keychain entry or a key file holds: a `dfk1:` limited key or a
