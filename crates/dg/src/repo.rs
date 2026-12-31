@@ -140,6 +140,19 @@ async fn same_repo_as_the_page(ctx: &Ctx, repo: &str, repo_ref: &RepoRef, id: &s
     .into())
 }
 
+fn clone_dest_taken(ctx: &Ctx, dest: &Path, repo: &str, link: &Link) -> anyhow::Error {
+    // The link named the network; its `owner/name` alone does not.
+    let network = match link {
+        Link::Repo(_) => format!(" --network {}", ctx.network_label()),
+        Link::No | Link::NoRepo | Link::Elsewhere => String::new(),
+    };
+    crate::errors::usage(format!(
+        "{} already exists and is not an empty directory: pass another directory \
+         (`dg repo clone {repo} <dir>{network}`)",
+        dest.display()
+    ))
+}
+
 /// `git clone dash://<owner>/<name> [<dir>]` on `dg`'s network, then pin that network in the
 /// clone's git config, so `cd <dir> && git push` works in any shell (L-21). The helper does
 /// the cloning; its progress and errors go to the terminal as with a plain `git clone`.
@@ -165,16 +178,7 @@ async fn clone(ctx: &Ctx, repo: &str, dir: Option<&Path>) -> Result<()> {
     let dest = dir.unwrap_or_else(|| Path::new(clone_dir_name(&repo_ref.name)));
     // git refuses a non-empty destination; say so here, where --json can show it.
     if !clone_dest_usable(dest) {
-        // The link named the network; its `owner/name` alone does not.
-        let network = match &link {
-            Link::Repo(_) => format!(" --network {}", ctx.network_label()),
-            Link::No | Link::NoRepo | Link::Elsewhere => String::new(),
-        };
-        return Err(crate::errors::usage(format!(
-            "{} already exists and is not an empty directory: pass another directory \
-             (`dg repo clone {repo} <dir>{network}`)",
-            dest.display()
-        )));
+        return Err(clone_dest_taken(ctx, dest, repo, &link));
     }
     if !helper_installed() {
         return Err(helper_missing(format!("could not clone {url}")).into());
