@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { idbUpdate, resetMemoryStores } from '../idb'
 import { clearInbox, loadItems, loadSubs } from './inbox'
@@ -14,6 +14,7 @@ const stopped = (id = 'X'): Promise<void> =>
   }).catch(() => undefined)
 
 beforeEach(() => resetMemoryStores())
+afterEach(() => vi.unstubAllGlobals())
 
 describe('a role change', () => {
   it('leaves nothing behind when it finishes, or fails before the old role goes', async () => {
@@ -34,6 +35,16 @@ describe('a role change', () => {
       await removing()
       expect(await left()).toEqual([])
     })
+  })
+
+  it('is not offered while another tab is still making it, as its lock says', async () => {
+    const lock = `${NET}:ME:R:X`
+    let held = [{ name: lock }]
+    vi.stubGlobal('navigator', { locks: { query: async () => ({ held }), request: (_: string, __: unknown, run: () => unknown) => run() } })
+    await stopped()
+    expect(await left()).toEqual([])
+    held = []
+    expect(await left()).toEqual([['X', 'reader', 'writer']])
   })
 
   it('is over once they are added back, however, or were never removed', async () => {

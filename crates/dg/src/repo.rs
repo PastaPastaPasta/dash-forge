@@ -240,12 +240,15 @@ fn clone_next(dir: &str, first_branch: Option<&FirstBranch>) -> String {
 /// The branch to start on in the clone at `dest` when nothing was cloned (a repository with only
 /// tags is not empty); `None` when something was.
 async fn empty_clone_branch(ctx: &Ctx, repo: &str, dest: &Path) -> Option<FirstBranch> {
-    let refs = crate::git::git(dest, &["for-each-ref", "--count=1"], &[]).ok()?;
-    if refs.is_empty() {
+    if nothing_cloned(dest) {
         Some(start_on_default_branch(ctx, repo, dest).await)
     } else {
         None
     }
+}
+
+fn nothing_cloned(dest: &Path) -> bool {
+    crate::git::git(dest, &["for-each-ref", "--count=1"], &[]).is_ok_and(|refs| refs.is_empty())
 }
 
 /// Put the empty clone at `dest` on the repository's default branch, so the first push lands
@@ -1515,6 +1518,16 @@ mod tests {
             crate::git::current_branch(dir.path()).as_deref(),
             Some("work/main")
         );
+    }
+
+    #[test]
+    fn a_clone_of_only_tags_is_not_empty() {
+        let dir = empty_clone("main");
+        assert!(nothing_cloned(dir.path()));
+        let git = |args: &[&str]| crate::git::git(dir.path(), args, &[]).unwrap();
+        let tree = git(&["hash-object", "-w", "-t", "tree", "/dev/null"]);
+        git(&["update-ref", "refs/tags/tree", tree.trim()]);
+        assert!(!nothing_cloned(dir.path()));
     }
 
     #[test]

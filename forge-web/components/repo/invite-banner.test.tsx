@@ -171,6 +171,13 @@ describe('the invite link, signed out (QW2-012)', () => {
     expect(q('invite-sign-in')?.textContent).toBe('Unlock to accept')
     // the one highlighted button: the header's steps back while the banner asks
     expect(useUiStore.getState().pageSignIn).toBe(true)
+    // unlocking needs no word on which key to sign in with, in a private repo either
+    act(() => root.render(<InviteBanner repo={{ ...repo, visibility: 'private' }} />))
+    await flush()
+    await act(async () => (q('invite-sign-in') as HTMLButtonElement).click())
+    expect(useUiStore.getState().loginIntent?.action).toBe('accept this invitation')
+    expect(useUiStore.getState().loginIntent?.privateRepo).toBeUndefined()
+    act(() => useUiStore.getState().closeLogin())
     auth = signedOut({ resuming: true })
     await render()
     expect(q('invite-banner-signed-out')).toBeNull()

@@ -210,7 +210,7 @@ export function InviteBanner({ repo }: { repo: RepoRef }): JSX.Element | null {
             variant="primary"
             className="mt-2"
             data-testid="invite-sign-in"
-            onClick={() => openLogin(undefined, { action: 'accept this invitation', credits: previewCreate('consent').credits, ...(repo.visibility === 'private' ? { privateRepo: true } : {}) })}
+            onClick={() => openLogin(undefined, { action: 'accept this invitation', credits: previewCreate('consent').credits, ...(repo.visibility === 'private' && !locked ? { privateRepo: true } : {}) })}
           >
             {locked ? 'Unlock to accept' : 'Sign in to accept'}
           </Button>

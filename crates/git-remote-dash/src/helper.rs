@@ -2191,8 +2191,9 @@ impl Helper {
         if reporting && !dry_run && outcomes.iter().any(|o| matches!(o, PushOutcome::Ok(_))) {
             self.report_done(progress, balance_before, est_credits)
                 .await;
-            if first_branch {
-                self.note_unborn_default(progress, &public_moved).await;
+            if first_branch && !moved.is_empty() {
+                self.note_unborn_default(progress, &public_moved, &moved)
+                    .await;
             }
         }
         refused.extend(outcomes);
@@ -2320,11 +2321,21 @@ impl Helper {
 
     /// The first push of a repository went to another branch than its default one (`git init`
     /// starts on `master`, a repository on `main`): say so while it is easy to change.
-    async fn note_unborn_default(&self, progress: Progress, pushed: &[(String, String)]) {
+    async fn note_unborn_default(
+        &self,
+        progress: Progress,
+        pushed: &[(String, String)],
+        moved: &[crate::pr_sync::Moved],
+    ) {
         let conn = self.conn.as_ref().expect("connected");
         let Ok(Some(default)) = conn.service().read_default_branch(&conn.repo).await else {
             return;
         };
+        // pushed, though for members only
+        let full = format!("refs/heads/{default}");
+        if moved.iter().any(|m| m.ref_name == full) {
+            return;
+        }
         if let Some(note) =
             unborn_default_note(&default, pushed, &conn.repo, self.remote.as_deref())
         {
@@ -2382,7 +2393,13 @@ fn unborn_default_note(
         return None;
     }
     let (from, first) = branches.next()?;
-    let from = crate::secret_scan::shell_word(from.strip_prefix("refs/heads/").unwrap_or(from));
+    // git reads a short destination as a branch only when the source is one
+    let (from, onto) = match from.strip_prefix("refs/heads/") {
+        Some(branch) => (branch, default.to_string()),
+        None => (from.as_str(), format!("refs/heads/{default}")),
+    };
+    let quoted = crate::secret_scan::shell_word;
+    let refspec = format!("{}:{}", quoted(from), quoted(&onto));
     let to = remote
         .filter(|r| !r.is_empty() && !r.contains("://"))
         .map_or_else(|| repo.remote_url(), str::to_string);
@@ -2390,7 +2407,7 @@ fn unborn_default_note(
     let first = &crate::secret_scan::shell_word(first);
     let default = &crate::secret_scan::shell_word(default);
     Some(format!(
-        "you pushed {first}, but this repository's default branch is {default}, which has no commits yet: make {first} the default with `dg repo edit {repo} --default-branch {first}`, or push to {default} with `git push {to} {from}:{default}`"
+        "you pushed {first}, but this repository's default branch is {default}, which has no commits yet: make {first} the default with `dg repo edit {repo} --default-branch {first}`, or push to {default} with `git push {to} {refspec}`"
     ))
 }
 
@@ -7619,6 +7636,11 @@ mod tests {
             renamed.contains("`git push origin topic:main`")
                 && renamed.contains("--default-branch review"),
             "{renamed}"
+        );
+        let detached = of(&["HEAD:refs/heads/dev"], "origin").unwrap();
+        assert!(
+            detached.contains("`git push origin HEAD:refs/heads/main`"),
+            "{detached}"
         );
         // a members-only branch's name goes in no command that would publish it
         let planned = |dst: &str, audience| Planned {
