@@ -2,9 +2,9 @@ Rust crates in the Dash Platform SDK WebAssembly module
 ========================================================
 
 wasm_sdk_bg.wasm (npm package @dashevo/wasm-sdk) is the wasm-sdk crate of
-github.com/dashpay/platform, tag v5.1.2, compiled to WebAssembly together with the Rust
+github.com/dashpay/platform, tag v5.1.3, compiled to WebAssembly together with the Rust
 crates below, grouped by license, each with the license text as the crate ships it.
-Platform tag: v5.1.2
+Platform tag: v5.1.3
 
 Overview of licenses:
   * MIT License (MIT): 322 crates
@@ -658,8 +658,8 @@ Apache License 2.0 (Apache-2.0)
 --------------------------------------------------------------------------------
 
 Used by:
-  * tenderdash-abci 2.0.0-dev.2 (https://github.com/dashpay/rs-tenderdash-abci/tree/main/abci)
-  * tenderdash-proto 2.0.0-dev.2 (https://github.com/dashpay/rs-tenderdash-abci/tree/main/proto)
+  * tenderdash-abci 2.1.0 (https://github.com/dashpay/rs-tenderdash-abci/tree/main/abci)
+  * tenderdash-proto 2.1.0 (https://github.com/dashpay/rs-tenderdash-abci/tree/main/proto)
   * blake3 1.8.5 (https://github.com/BLAKE3-team/BLAKE3)
   * blst 0.3.17 (https://github.com/supranational/blst)
   * constant_time_eq 0.4.2 (https://github.com/cesarb/constant_time_eq)
@@ -1484,7 +1484,7 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * drive 5.1.2
+  * drive 5.1.3
 
 // MIT LICENSE
 //
@@ -1591,7 +1591,7 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * drive 5.1.2
+  * drive 5.1.3
 
 // MIT LICENSE
 //
@@ -4599,7 +4599,7 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * libc 0.2.186 (https://github.com/rust-lang/libc)
+  * libc 0.2.192 (https://github.com/rust-lang/libc)
 
 Copyright (c) The Rust Project Developers
 
@@ -5208,7 +5208,7 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * dashpay-contract 5.1.2
+  * dashpay-contract 5.1.3
 
 MIT License
 
@@ -5526,7 +5526,7 @@ MIT License (MIT)
 Used by:
   * dash-params 0.0.0 (https://github.com/dashpay/base-sdk)
   * grovedb-private-document-store 7.0.0 (https://github.com/dashpay/grovedb)
-  * dash-core-proof 5.1.2
+  * dash-core-proof 5.1.3
   * ambassador 0.5.1 (https://github.com/hobofan/ambassador)
   * delegate 0.13.5 (https://github.com/kobzol/rust-delegate)
   * ed-derive 0.2.3
@@ -6181,7 +6181,7 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * dapi-grpc 5.1.2
+  * dapi-grpc 5.1.3
 
 The MIT License (MIT)
 
@@ -6211,26 +6211,26 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * dash-platform-queries 5.1.2
-  * data-contracts 5.1.2
-  * dash-context-provider 5.1.2
-  * rs-dapi-client 5.1.2
-  * dash-async 5.1.2
-  * dash-platform-macros 5.1.2
-  * dpp 5.1.2
-  * dpp-json-convertible-derive 5.1.2
-  * drive-proof-verifier 5.1.2
-  * json-schema-compatibility-validator 5.1.2
-  * platform-encryption 5.1.2
-  * platform-serialization 5.1.2
-  * platform-serialization-derive 5.1.2
-  * platform-value 5.1.2
-  * platform-version 5.1.2
-  * platform-versioning 5.1.2
-  * dash-sdk 5.1.2
-  * rs-sdk-trusted-context-provider 5.1.2
-  * wasm-dpp2 5.1.2
-  * wasm-sdk 5.1.2
+  * dash-platform-queries 5.1.3
+  * data-contracts 5.1.3
+  * dash-context-provider 5.1.3
+  * rs-dapi-client 5.1.3
+  * dash-async 5.1.3
+  * dash-platform-macros 5.1.3
+  * dpp 5.1.3
+  * dpp-json-convertible-derive 5.1.3
+  * drive-proof-verifier 5.1.3
+  * json-schema-compatibility-validator 5.1.3
+  * platform-encryption 5.1.3
+  * platform-serialization 5.1.3
+  * platform-serialization-derive 5.1.3
+  * platform-value 5.1.3
+  * platform-version 5.1.3
+  * platform-versioning 5.1.3
+  * dash-sdk 5.1.3
+  * rs-sdk-trusted-context-provider 5.1.3
+  * wasm-dpp2 5.1.3
+  * wasm-sdk 5.1.3
 
 The MIT License (MIT)
 
@@ -6260,17 +6260,17 @@ MIT License (MIT)
 --------------------------------------------------------------------------------
 
 Used by:
-  * app-connect-contract 5.1.2
-  * decision-proposals-contract 5.1.2
-  * document-history-contract 5.1.2
-  * dpns-contract 5.1.2
-  * keyword-search-contract 5.1.2
-  * masternode-reward-shares-contract 5.1.2
-  * moderation-charters-contract 5.1.2
-  * token-history-contract 5.1.2
-  * token-market-contract 5.1.2
-  * wallet-utils-contract 5.1.2
-  * withdrawals-contract 5.1.2
+  * app-connect-contract 5.1.3
+  * decision-proposals-contract 5.1.3
+  * document-history-contract 5.1.3
+  * dpns-contract 5.1.3
+  * keyword-search-contract 5.1.3
+  * masternode-reward-shares-contract 5.1.3
+  * moderation-charters-contract 5.1.3
+  * token-history-contract 5.1.3
+  * token-market-contract 5.1.3
+  * wallet-utils-contract 5.1.3
+  * withdrawals-contract 5.1.3
 
 The MIT License (MIT)
 

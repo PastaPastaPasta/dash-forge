@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { addPreload, buildNetwork, preloadLinks, preloadSdk, quorumUrls, wasmFiles } from './preload-sdk.mjs'
+import { addPreload, buildNetwork, earlyStart, preloadTags, preloadSdk, quorumUrls, wasmFile } from './preload-sdk.mjs'
 import { cspHashes } from './csp-hashes.mjs'
 
 const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src &#x27;self&#x27;; script-src &#x27;self&#x27; &#x27;wasm-unsafe-eval&#x27; &#x27;unsafe-inline&#x27;"/>'
@@ -31,21 +31,22 @@ function exportDir(files: Record<string, string> = {}): string {
 }
 
 describe('the SDK preload', () => {
-  it('links the wasm as a CORS fetch (as lib/sdk/wasm-fetch.ts fetches it) and the SDK chunk as a script', () => {
-    const links = preloadLinks(exportDir(), 'testnet')
+  it('starts the wasm in a script, and links the SDK chunk as one', () => {
+    const { start, links } = preloadTags(exportDir(), 'testnet')
+    expect(start).toBe(earlyStart('/_next/static/wasm/wasm_sdk_bg.3d79473b993cbf83.wasm'))
     // At low priority: the page's own chunks come first.
-    expect(links).toContain('<link rel="preload" href="/_next/static/wasm/wasm_sdk_bg.3d79473b993cbf83.wasm" as="fetch" crossorigin="anonymous" fetchpriority="low"')
     expect(links).toContain('<link rel="preload" href="/_next/static/chunks/evo-sdk.13a958cf5adfd25f.js" as="script" fetchpriority="low"')
+    expect(links).not.toContain('.wasm')
   })
 
   it("links the SDK's first quorum service fetches as CORS fetches, per network", () => {
-    const testnet = preloadLinks(exportDir(), 'testnet')
+    const testnet = preloadTags(exportDir(), 'testnet').links
     expect(testnet).toContain('<link rel="preload" href="https://quorums.testnet.networks.dash.org/quorums" as="fetch" crossorigin="anonymous"')
     expect(testnet).toContain('href="https://quorums.testnet.networks.dash.org/previous"')
     expect(testnet).not.toContain('masternodes')
     // Mainnet gives the SDK no read addresses, so it discovers them too.
     expect(quorumUrls('mainnet')).toEqual(['quorums', 'previous', 'masternodes'].map((p) => `https://quorums.mainnet.networks.dash.org/${p}`))
-    expect(preloadLinks(exportDir(), 'devnet')).not.toContain('quorums')
+    expect(preloadTags(exportDir(), 'devnet').links).not.toContain('quorums')
   })
 
   it('reads the network as lib/constants.ts does', () => {
@@ -56,38 +57,38 @@ describe('the SDK preload', () => {
   })
 
   it('prefixes a base path', () => {
-    expect(preloadLinks(exportDir(), 'testnet', '/dash-forge')).toContain('href="/dash-forge/_next/static/wasm/')
+    const { start, links } = preloadTags(exportDir(), 'testnet', '/dash-forge')
+    expect(start).toContain('"/dash-forge/_next/static/wasm/')
+    expect(links).toContain('href="/dash-forge/_next/static/chunks/')
   })
 
-  it('goes right after the layout CSP, so the policy covers it', () => {
-    const html = addPreload(page(), '<link x/>')
+  it('puts the links right after the layout CSP, so the policy covers them, and the script before the stylesheet', () => {
+    const html = addPreload(page(`<link rel="stylesheet" href="/x.css"/>${CSP}`), { start: '<script>1</script>', links: '<link x/>' })
     expect(html.indexOf('<link x/>')).toBe(html.indexOf(CSP) + CSP.length)
+    expect(html).toContain('<head><meta charSet="utf-8"/><script>1</script>')
   })
 
   it('refuses a page without a layout CSP, and a page done twice', () => {
-    expect(() => addPreload(page(''), '<link x/>')).toThrow(/no layout CSP/)
-    const once = addPreload(page(), preloadLinks(exportDir(), 'testnet'))
-    expect(() => addPreload(once, preloadLinks(exportDir(), 'testnet'))).toThrow(/already/)
+    expect(() => addPreload(page(''), { start: '', links: '<link x/>' })).toThrow(/no layout CSP/)
+    const once = addPreload(page(), preloadTags(exportDir(), 'testnet'))
+    expect(() => addPreload(once, preloadTags(exportDir(), 'testnet'))).toThrow(/already/)
   })
 
-  it('preloads every part of a split wasm, in order', () => {
+  it('preloads only the first file of a split wasm', () => {
     const dir = exportDir()
     const wasm = join(dir, '_next', 'static', 'wasm')
     rmSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.wasm'))
     for (const i of [1, 0, 2]) writeFileSync(join(wasm, `wasm_sdk_bg.3d79473b993cbf83.${i}.wasm`), '')
-    expect(wasmFiles(wasm)).toEqual([0, 1, 2].map((i) => `wasm_sdk_bg.3d79473b993cbf83.${i}.wasm`))
-    expect(preloadLinks(dir, 'testnet').match(/as="fetch" crossorigin="anonymous" fetchpriority="low"/g)).toHaveLength(3)
-    rmSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.1.wasm'))
-    expect(() => wasmFiles(wasm)).toThrow(/parts 0\.\.n/)
-    writeFileSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.1.wasm'), '')
+    expect(wasmFile(wasm)).toBe('wasm_sdk_bg.3d79473b993cbf83.0.wasm')
+    expect(preloadTags(dir, 'testnet').start).toContain('.0.wasm"')
     writeFileSync(join(wasm, 'wasm_sdk_bg.3d79473b993cbf83.wasm'), '')
-    expect(() => wasmFiles(wasm)).toThrow(/expected one wasm/)
+    expect(() => wasmFile(wasm)).toThrow(/found 2/)
   })
 
   it('fails the build on a missing or ambiguous asset', () => {
     const dir = exportDir()
     writeFileSync(join(dir, '_next', 'static', 'chunks', 'evo-sdk.0000000000000000.js'), '')
-    expect(() => preloadLinks(dir, 'testnet')).toThrow(/found 2/)
+    expect(() => preloadTags(dir, 'testnet')).toThrow(/found 2/)
   })
 
   it('adds it to every page, and the CSP step still hashes them', () => {

@@ -4,6 +4,7 @@ import { base58Encode } from '../auth/base58'
 import type { ForgeIds } from '../deployments'
 import { contractKindOfType } from '../layout'
 import { isNonceSpent, isNonceTooFar } from '../sdk/nonce'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { isDeclaredLink, parseDeclaredOrg } from './gate'
 import { rosterMismatch, type Roster } from './roster-fields'
 import { hex, isObject, sameValue, unhex } from './util'
@@ -35,17 +36,11 @@ export const ALLOWED: Readonly<Record<string, readonly DocAction[]>> = {
 
 export const isAllowed = (documentType: string, action: string): boolean => (ALLOWED[documentType] ?? []).includes(action as DocAction)
 
-type Sdk = typeof import('@dashevo/evo-sdk')
-
-async function sdkModule(): Promise<Sdk> {
-  return import('@dashevo/evo-sdk')
-}
-
 export async function buildUnsigned(
   spec: WriteSpec,
   ctx: { readonly ownerId: string; readonly keyId: number; readonly nonce: bigint; readonly platformVersion: number; readonly entropy?: Uint8Array },
 ): Promise<BuiltTransition> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const { ownerId, nonce, platformVersion } = ctx
   let transition: { toDocumentTransition(): unknown }
   let documentId: string
@@ -95,7 +90,7 @@ export interface DecodedTransition {
 const idString = (v: unknown): string => (v instanceof Uint8Array ? base58Encode(v) : typeof v === 'string' ? v : '')
 
 export async function decodeUnsigned(unsignedHex: string): Promise<DecodedTransition> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const bytes = unhex(unsignedHex)
   const st = m.StateTransition.fromBytes(bytes)
   const kind = String(st.actionType)
@@ -237,7 +232,7 @@ export function derivedFor(spec: WriteSpec, built: BuiltTransition): Record<stri
 }
 
 export async function signedTransition(unsignedHex: string, signatureHex: string): Promise<StateTransition> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const st = m.StateTransition.fromBytes(unhex(unsignedHex))
   if (hex(st.toBytes()) !== unsignedHex) throw new Error('the transition bytes do not re-encode to themselves')
   const sig = unhex(signatureHex)

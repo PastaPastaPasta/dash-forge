@@ -19,6 +19,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import { DEFAULT_NETWORK, type Network } from '@/lib/constants'
 import { evoSdkService, preloadContractIds, type SdkStatus } from '@/lib/sdk'
 import { currentClockSkew, subscribeClockSkew, type ClockSkew } from '@/lib/sdk/clock-skew'
+import { restLost } from '@/lib/sdk/wasm-rest'
 import { connectionTrust, type ConnectionTrust } from '@/lib/view/trust'
 
 interface SdkState {
@@ -111,7 +112,7 @@ export function useSdk(extraContractIds: readonly string[] = []): SdkState {
     evoSdkService.initialize({ network, contractIds, timeoutMs: 15000 }).catch(() => undefined)
   }, [key, network])
 
-  const retry = useCallback(() => evoSdkService.retryNow(), [])
+  const retry = useCallback(() => (restLost() ? window.location.reload() : evoSdkService.retryNow()), [])
   const { ready, connection } = connectionState(status, generation, clockOff)
   return {
     sdk: ready ? evoSdkService.getSdk() : null,

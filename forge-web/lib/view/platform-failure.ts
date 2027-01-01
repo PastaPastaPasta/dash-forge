@@ -34,6 +34,10 @@ export function connectFailureCopy(
   const keep = cached
     ? 'Showing what this tab already read and checked. It is not being re-checked until the connection comes back.'
     : 'Nothing can be read or checked until the connection comes back.'
+  // Coming back online does not mend this one (`lib/sdk/wasm-rest.ts` `restLost`).
+  if (isDownloadFailure(message) && /part way/.test(message)) {
+    return { title: "The Platform verifier didn't download", body: 'Part of it was needed and did not arrive. Check your connection, then reload the page.' }
+  }
   if (offline) return { title: "You're offline", body: cached ? keep : OFFLINE_BODY }
   // A 4xx for the hashed file: the site was updated since this page loaded.
   if (isDownloadFailure(message) && isClientErrorDownload(message)) {

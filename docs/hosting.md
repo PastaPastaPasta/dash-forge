@@ -8,7 +8,7 @@ The web app is a static export (`forge-web/out`). forge.dashhq.org (mainnet) and
 |---|---|---|
 | HTML (`/`, `/repo/` …) | gzip | `max-age=600` |
 | `/_next/static/chunks/*.js` | gzip | `max-age=600` |
-| `/_next/static/wasm/wasm_sdk_bg.<hash>.<i>.wasm` (two parts, 31.6 MB in all) | gzip | `max-age=600` |
+| `/_next/static/wasm/wasm_sdk_bg.<hash>.<i>.wasm` (part 0 first, the rest once the page has loaded; 31.6 MB in all) | gzip | `max-age=600` |
 
 So browsers revalidate everything after 10 minutes, including files under `/_next/static/` whose names carry content hashes and never change, and the site sends none of the security headers in section 7. Putting Cloudflare's proxy in front, with the settings below, fixes both.
 
@@ -18,7 +18,7 @@ These are for Cloudflare's proxy in front of GitHub Pages. A hostname served by 
 
 ### 1. Cache the hashed build output forever
 
-Every file under `/_next/static/` has a content hash in its name (Next's `[contenthash]`, and `static/wasm/[name].[contenthash:16].wasm`), so a changed file always has a new name.
+Every file under `/_next/static/` has a content hash in its name (Next's `[contenthash]`, and `static/wasm/[name].<hash>.<i>.wasm`, a hash of the SDK and of how it was split), so a changed file always has a new name.
 
 Rules → **Cache Rules** → Create rule:
 - **When:** URI Path starts with `/_next/static/`
@@ -170,7 +170,7 @@ How it answers:
 
 - **Every unknown path gets `index.html` with status 200** (`not_found_handling = "single-page-application"`). A repo's short URL (`/alice/project/issues/7`) answers 200, so link unfurlers show the site's card. The home page's inline shim (`landingShimScript` in `forge-web/lib/short-url.ts`) rewrites a short URL to its canonical route, as `404.html`'s shim does on GitHub Pages, and sends any other unknown path to `/404/`. Previews show the home page's generic title and card, so they don't name the repo; `forge-gateway`'s `/og/` links do that ([Share links](hosting/forge-gateway.md#share-links-preview-cards)).
 - **`/explore` redirects to `/explore/`, and `/index.html` to `/`** (`html_handling = "auto-trailing-slash"`, HTTP 307). `dg verify-app` follows the redirects.
-- **The Platform SDK's wasm is served in parts.** It is larger than 25 MiB, so every build except dash.site's splits it into `wasm_sdk_bg.<hash>.<i>.wasm` parts of at most 20 MiB (`forge-web/scripts/split-wasm.mjs`, `wasm-parts.cjs`), which the app downloads one after another as one stream (`lib/sdk/wasm-fetch.ts`). They are served as `application/wasm`, compressed.
+- **The Platform SDK's wasm is served in parts.** Every build except dash.site's splits it by function (`forge-web/scripts/split-wasm.mjs`, `wasm-split.cjs`): `wasm_sdk_bg.<hash>.0.wasm` holds what reading a page runs, and the page waits for it (`lib/sdk/wasm-fetch.ts`); the others hold the rest and load once the page is quiet, or when something needs them (`lib/sdk/wasm-rest.ts`). A script in each page's head starts the first one with the page (`scripts/preload-sdk.mjs`). Each is under the 25 MiB limit. They are served as `application/wasm`, compressed.
 - **A missing file also gets `index.html` with 200**, a missing chunk or wasm part included: a tab still running a build older than the chunks kept fails to load it as script or wasm, not with a 404.
 - **Headers:** every file gets Workers' default `Cache-Control: public, max-age=0, must-revalidate`, with an ETag, so a reload revalidates. There is no `_headers` file: a long-lived `immutable` rule for `/_next/static/*` would also reach the fallback above, and a chunk asked for while a deploy is still reaching every Cloudflare location would keep the HTML under its name for a year.
 

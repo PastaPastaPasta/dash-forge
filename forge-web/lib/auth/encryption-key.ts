@@ -54,6 +54,7 @@ import { parsePrivateKey } from './wif'
 import { WrongMasterKeyError, assertMasterKeyOf, sendIdentityUpdate } from './limited-key'
 import { shortId } from '../utils'
 import type { LetterGroup } from '../rules/letters'
+import { wholeSdk } from '../sdk/whole-sdk'
 import {
   EncryptionKeyNotHeldError,
   VaultLockedError,
@@ -170,7 +171,7 @@ async function requireIdentityKeys(sdk: EvoSDK, identityId: string): Promise<(En
 
 /** The compressed public key (hex) of a 32-byte secp256k1 private key, through the SDK. */
 async function publicKeyHex(secret: Uint8Array, network: Network): Promise<string> {
-  const { PrivateKey } = await import('@dashevo/evo-sdk')
+  const { PrivateKey } = await wholeSdk()
   const pk = PrivateKey.fromBytes(secret, wasmNetwork(network))
   try {
     return bytesToHex(pk.getPublicKey().toBytes())
@@ -401,7 +402,7 @@ export async function registerEncryptionKey(
   }
   const mnemonic = normalizeMnemonic(source.mnemonic)
   const identityIndex = source.identityIndex ?? 0
-  const { IdentityPublicKeyInCreation, IdentitySigner, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { IdentityPublicKeyInCreation, IdentitySigner, PrivateKey } = await wholeSdk()
   const identity = await authSdk(sdk).identities.fetch(identityId)
   if (!identity) throw new Error(`identity ${identityId} not found`)
   const masterWif = identityIndex === 0 ? (await deriveMasterKey(mnemonic, network)).wif : (await deriveAt(mnemonic, identityKeyPath(network, 0, identityIndex), network)).wif
@@ -521,7 +522,7 @@ export async function encryptionOps(sdk: EvoSDK, network: Network, identityId: s
   const keyId = keyIds[0]
   if (keyId === undefined) return null
   const facade = (sdk as unknown as { encryptedFor: WrapFacade }).encryptedFor
-  const { Document, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { Document, PrivateKey } = await wholeSdk()
   const contract = (await authSdk(sdk).contracts.fetch(repoKeyContractId)) as DataContract | undefined
   if (contract === undefined) throw new Error('the contract that holds repo keys could not be read')
   const version = (sdk as unknown as { version(): number }).version()
@@ -658,7 +659,7 @@ export async function webhookSealer(sdk: EvoSDK, network: Network, identityId: s
   if (senderKey === undefined) return { kind: 'wrong-contract' }
   const keyId = senderKey.keyId
   const facade = (sdk as unknown as { encryptedFor: WrapFacade }).encryptedFor
-  const { PrivateKey } = await import('@dashevo/evo-sdk')
+  const { PrivateKey } = await wholeSdk()
   const net = wasmNetwork(network)
   const seal = async (plaintext: Uint8Array, recipientIdentityId: string): Promise<Record<string, unknown>> => {
     const theirs = await fetchIdentityKeys(sdk, recipientIdentityId)

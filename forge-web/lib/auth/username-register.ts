@@ -22,6 +22,7 @@ import type { EvoSDK, IdentitySigner as WasmSigner } from '@dashevo/evo-sdk'
 
 import type { Network } from '../constants'
 import { authSdk, type WasmKey } from '../sdk/facade'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { CANONICAL_KEYS, deriveAt, identityKeyPath } from './hd'
 import { controlsKey } from './wif'
 
@@ -75,7 +76,7 @@ export async function registerUsername(sdk: EvoSDK, p: { readonly network: Netwo
   if (!identity) throw new Error(`identity ${p.identityId} not found on ${p.network}`)
   const picked = pickUsernameKey(identity.publicKeys, p.wifs, p.network)
   if (picked === null) throw new NoUsernameKeyError(p.identityId)
-  const { IdentitySigner } = await import('@dashevo/evo-sdk')
+  const { IdentitySigner } = await wholeSdk()
   const signer: WasmSigner = new IdentitySigner()
   try {
     signer.addKeyFromWif(picked.wif)

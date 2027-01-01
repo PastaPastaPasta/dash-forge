@@ -14,6 +14,9 @@ const recorded = vi.hoisted(() => ({
   gate: vi.fn(),
   version: 14,
   latest: vi.fn(async (_q: { contractIds: string[] }) => new Map()),
+  epochs: vi.fn(async (_q: object): Promise<unknown> => new Map()),
+  composite: vi.fn(async (_q: object): Promise<string> => 'composite'),
+  query: vi.fn(async (_q: object): Promise<string> => 'plain'),
   storeAtBuild: [] as (string | null)[],
   pinned: vi.fn(),
   connectError: null as Error | null,
@@ -51,6 +54,8 @@ vi.mock('@dashevo/evo-sdk', () => ({
     connect = async () => {
       if (recorded.connectError !== null) throw recorded.connectError
     }
+    epoch = { epochsInfo: recorded.epochs }
+    documents = { composite: recorded.composite, query: recorded.query }
     contracts = { fetch: recorded.fetch, getLatestVersions: recorded.latest, addKnown: async () => true }
     wasm = { free: recorded.free }
     version = () => recorded.version
@@ -72,6 +77,9 @@ beforeEach(() => {
   recorded.free.mockClear()
   recorded.gate.mockClear()
   recorded.version = 14
+  recorded.epochs.mockReset().mockResolvedValue(new Map())
+  recorded.composite.mockReset().mockResolvedValue('composite')
+  recorded.query.mockReset().mockResolvedValue('plain')
   recorded.latest.mockReset().mockResolvedValue(new Map())
   recorded.connectError = null
 })
@@ -228,6 +236,41 @@ describe('the protocol version before the first query', () => {
     recorded.version = 13
     recorded.snapshots.mockResolvedValue({})
     expect(await connectNoting('testnet')).toEqual([])
+  })
+
+  it("asks for the network's version as soon as it is connected, and only composites wait for the answer", async () => {
+    let answer!: () => void
+    recorded.epochs.mockReturnValue(new Promise((resolve) => (answer = () => resolve(new Map()))))
+    const seeds: number[] = []
+    recorded.snapshots.mockResolvedValue({ [CORE]: { version: 1, platformVersion: 14, get bytes() { seeds.push(recorded.epochs.mock.calls.length); return '' } } })
+    const service = await connect('testnet')
+    expect(recorded.epochs).toHaveBeenCalledWith({ startEpoch: 0, count: 1, ascending: true })
+    // Not after the contracts were decoded: the answer is on its way meanwhile.
+    expect(seeds).toEqual([1])
+    const documents = service.getSdk().documents as unknown as { composite: (q: object) => Promise<string>; query: (q: object) => Promise<string> }
+    const composite = documents.composite({ dataContractId: CORE })
+    expect(await documents.query({ dataContractId: CORE })).toBe('plain')
+    expect(recorded.composite).not.toHaveBeenCalled()
+    answer()
+    expect(await composite).toBe('composite')
+
+    // The SDK is not freed under the question either.
+    recorded.epochs.mockReturnValue(new Promise((resolve) => (answer = () => resolve(new Map()))))
+    const other = new EvoSdkService()
+    await other.initialize({ network: 'testnet', contractIds: [] })
+    recorded.free.mockClear()
+    other.cleanup()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(recorded.free).not.toHaveBeenCalled()
+    answer()
+    await vi.waitFor(() => expect(recorded.free).toHaveBeenCalledTimes(1))
+  })
+
+  it('a version question that fails holds up nothing', async () => {
+    recorded.epochs.mockRejectedValue(new Error('no available addresses'))
+    const service = await connect('testnet')
+    const documents = service.getSdk().documents as unknown as { composite: (q: object) => Promise<string> }
+    expect(await documents.composite({ dataContractId: CORE })).toBe('composite')
   })
 
   it('a read that fails or does not answer does not hold up the connect', async () => {

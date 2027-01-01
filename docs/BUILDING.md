@@ -16,7 +16,7 @@ cd forge-web && pnpm install --frozen-lockfile && pnpm build   # the static web 
 
 | Tool | Version | Why |
 |---|---|---|
-| Rust | pinned by `rust-toolchain.toml` (1.98.0) | install [rustup](https://rustup.rs); it installs the pinned toolchain automatically. MSRV floor is 1.98, which the pinned Platform packages (v5.1.2) require |
+| Rust | pinned by `rust-toolchain.toml` (1.98.0) | install [rustup](https://rustup.rs); it installs the pinned toolchain automatically. MSRV floor is 1.98, which the pinned Platform packages (v5.1.3) require |
 | **protoc** | ≥ 25 | `tenderdash-proto`, a transitive dependency of the Platform SDK, compiles `.proto` files in its build script |
 | C compiler, `clang`, `pkg-config`, OpenSSL headers | any | on Linux, several dependencies build C code, and `openssl-sys` links the system OpenSSL. `rs-x11-hash` (Platform's core-proof hashing) runs `clang` by name, whatever the default compiler. On Debian or Ubuntu: `sudo apt-get install build-essential clang pkg-config libssl-dev` (plus `curl unzip git ca-certificates` for the protoc recipe and the clone) |
 | Node | 22 | forge-web |
@@ -137,7 +137,7 @@ The patch stays active until you remove it. Confirm which source is in use with
 
 ### Protocol versions
 
-The pinned SDK (`v5.1.2` in Rust; `@dashevo/evo-sdk` and `@dashevo/wasm-sdk` `5.1.2` from npm in forge-web; a tag missing from npm can be vendored: [dev/sdk-vendoring.md](dev/sdk-vendoring.md)) speaks
+The pinned SDK (`v5.1.3` in Rust; `@dashevo/evo-sdk` and `@dashevo/wasm-sdk` `5.1.3` from npm in forge-web; a tag missing from npm can be vendored: [dev/sdk-vendoring.md](dev/sdk-vendoring.md)) speaks
 protocols 14 and 15. Mainnet and testnet both run protocol 15 (testnet since 2026-11-25 19:41:30Z, block 740732). Neither client pins
 a version. The SDK starts at protocol 14 on every network and raises it from the metadata of the
 first **proof-verified** response. So
@@ -290,6 +290,35 @@ resolution exposes the ids (forge-core `NetworkTarget::v2`, forge-web `NETWORKS[
 both contracts are `registered`. A fresh devnet's file starts with the network fields only
 (`network`, `devnetName`, `chainId`, `quorumBaseUrl`, `dapiAddresses`, as the devnet files did
 before their registration); `deploy-v2.mjs` adds the `v2` section to it.
+
+## Which part of the SDK a page waits for
+
+The Platform SDK's wasm is 31.6 MB, and reading a page runs a small part of it. `pnpm build` splits it by
+function (`forge-web/scripts/wasm-split.cjs`), so a first visit downloads that part, shows the page, and
+loads the rest afterwards, in files of about 3 MB. The published code is not changed, only divided: each
+function that moves out leaves a stub that calls it, and a call that arrives before its file loads that
+file on the spot.
+
+`forge-web/scripts/sdk-profile.json` says which functions are in the first part. It belongs to one exact
+wasm, and `pnpm build` refuses it for another, so record it again after every SDK bump:
+
+```sh
+cd forge-web
+# 1. A build needs a profile, so make the first one without the split, and serve it.
+FORGE_WASM_WHOLE=1 NEXT_PUBLIC_NETWORK=testnet npx next build
+npx serve out -l 8080        # or any static server
+# 2. Open the pages people read, in headless Chromium, then again with failing nodes. Nothing is signed or sent.
+node scripts/sdk-profile.mjs http://localhost:8080 / /explore/ '/repo/?owner=<id>&name=<repo>' \
+  '/repo/issues/?owner=<id>&name=<repo>' '/repo/pull/?owner=<id>&name=<repo>&number=<n>'
+node scripts/sdk-profile.mjs --faults http://localhost:8080 / /explore/ '/repo/?owner=<id>&name=<repo>'
+# 3. What a page reads for someone signed in, for any identity.
+node scripts/sdk-profile.mjs --identity testnet:<id> --identity mainnet:<id>
+```
+
+Runs add up, so repeat it for mainnet and for more pages (repo, file, commits, issue, pull request,
+releases, boards, profile, a name that does not exist) until a run adds next to nothing. A page that runs
+a function the profile lacks still works, but holds while that function's file downloads, and leaves a
+`forge:sdk-on-the-spot` performance mark: look for it with `performance.getEntriesByName(…)`.
 
 ## The dash.site build
 

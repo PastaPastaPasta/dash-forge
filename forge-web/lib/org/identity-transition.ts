@@ -9,11 +9,10 @@
 import type { StateTransition } from '@dashevo/evo-sdk'
 
 import { base58Encode } from '../auth/base58'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { hex, unhex } from './util'
 
 type Sdk = typeof import('@dashevo/evo-sdk')
-
-const sdkModule = (): Promise<Sdk> => import('@dashevo/evo-sdk')
 
 export interface IdentityKey {
   readonly keyId: number
@@ -65,7 +64,7 @@ export interface BuiltIdentityTransition {
 
 /** The IdentityUpdate of a key change; `pops` (signatures by key id) fills each added key's proof of possession. */
 export async function buildIdentityUpdate(spec: IdentityUpdateSpec, pops?: Readonly<Record<number, string>>): Promise<BuiltIdentityTransition> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const t = new m.IdentityUpdateTransition({
     identityId: spec.identityId,
     revision: spec.revision,
@@ -95,7 +94,7 @@ export interface DecodedIdentityUpdate {
 
 /** An IdentityUpdate's fields, or null when the bytes are another kind of transition. */
 export async function decodeIdentityUpdate(unsignedHex: string): Promise<DecodedIdentityUpdate | null> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const st = m.StateTransition.fromBytes(unhex(unsignedHex))
   if (String(st.actionType) !== 'IdentityUpdate') return null
   const o = m.IdentityUpdateTransition.fromStateTransition(st).toObject() as unknown as {
@@ -160,7 +159,7 @@ async function lockProof(m: Sdk, proof: LockProof) {
 
 /** The identity id an asset lock gives (from its outpoint). */
 export async function identityIdOfLock(proof: LockProof): Promise<string> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   return (await lockProof(m, proof)).createIdentityId().toBase58()
 }
 
@@ -170,7 +169,7 @@ export interface BuiltIdentityCreate extends BuiltIdentityTransition {
 
 /** A new organization's IdentityCreate; `pops` fills the keys' proofs of possession (t = 1: each key signs itself). */
 export async function buildIdentityCreate(proof: LockProof, keys: readonly IdentityKey[], pops?: Readonly<Record<number, string>>): Promise<BuiltIdentityCreate> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const t = new m.IdentityCreateTransition({
     publicKeys: keys.map((k) => keyInCreation(m, k, popOf(pops, k))),
     assetLockProof: await lockProof(m, proof),
@@ -182,7 +181,7 @@ export async function buildIdentityCreate(proof: LockProof, keys: readonly Ident
 
 /** The IdentityCreate signed by the asset lock's credit key (ECDSA, deterministic). */
 export async function signWithLockKey(st: StateTransition, privateKey: Uint8Array, network: string): Promise<StateTransition> {
-  const m = await sdkModule()
+  const m = await wholeSdk()
   const key = m.PrivateKey.fromBytes(privateKey, network === 'mainnet' ? 'mainnet' : 'testnet')
   try {
     st.signByPrivateKey(key, undefined, 'ECDSA_SECP256K1' as never)

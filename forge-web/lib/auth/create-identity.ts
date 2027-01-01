@@ -46,6 +46,7 @@ import { idbDelete, idbGet, idbPut, idbUpdate } from '../idb'
 import { authSdk, isAbort, sleep } from '../sdk/facade'
 import { evoSdkService } from '../sdk/service'
 import { isStaleConnectionError } from '../sdk/unreachable'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { assertWritesAllowed, serialized } from '../sdk/write'
 import { errorMessage } from '../utils'
 import {
@@ -387,7 +388,7 @@ export async function createIdentityFromMnemonic(
   await assertGroupHolds(sdk, group, params.trust)
   const mnemonic = normalizeMnemonic(params.mnemonic)
   const ep = params.endpoints ?? coreEndpoints(network)
-  const { AssetLockProof, OutPoint, Identity, IdentityPublicKey, IdentitySigner, PrivateKey, ContractBounds } = await import('@dashevo/evo-sdk')
+  const { AssetLockProof, OutPoint, Identity, IdentityPublicKey, IdentitySigner, PrivateKey, ContractBounds } = await wholeSdk()
 
   const lockKey = await deriveAt(mnemonic, assetLockKeyPath(network), network)
   const existing = await readCreationJournal(network)

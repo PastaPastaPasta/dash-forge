@@ -31,6 +31,7 @@ import { idbDelete, idbGet, idbPut } from '../idb'
 import { authSdk, isAbort } from '../sdk/facade'
 import { assertWritesAllowed, balanceBeforeWrite } from '../sdk/write'
 import { evoSdkService } from '../sdk/service'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { errorMessage } from '../utils'
 import { buildAssetLock, coreEndpoints, currentHeight, depositHeld, sendAndProveLock, waitForDeposit, wifBytes, type CoreEndpoints } from './asset-lock'
 import { assetLockUse, platformClh } from './create-identity'
@@ -204,7 +205,7 @@ async function runTopUp(
   await save({})
   params.onAddress?.(journal.depositAddress, journal.lockTxid !== null)
 
-  const { AssetLockProof, OutPoint, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { AssetLockProof, OutPoint, PrivateKey } = await wholeSdk()
   const finish = async (balance: bigint | null, credit: TopUpResult['credit'] = null): Promise<TopUpResult> => {
     // The next index only once this address is seen empty (else the next top-up sweeps what is
     // left there). Saved before the journal goes, so a crash in between never reuses a finished

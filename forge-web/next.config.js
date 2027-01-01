@@ -159,7 +159,12 @@ const fs = require('node:fs');
 const pkgDir = (name) => fs.realpathSync(path.join(__dirname, 'node_modules', name));
 const evoSdkDist = path.join(pkgDir('@dashevo/evo-sdk'), 'dist');
 const WASM_FILE = path.join(pkgDir('@dashevo/wasm-sdk'), 'dist', 'raw', 'wasm_sdk_bg.wasm');
-const { wasmParts } = require('./scripts/wasm-parts.cjs');
+// The hosted builds split the wasm by function, and the page waits for the first file only
+// (scripts/wasm-split.cjs, scripts/split-wasm.mjs). The dash.site build stores none of it (it maps the
+// whole file to an npm CDN, scripts/dash-site-postbuild.mjs), so it sets FORGE_WASM_WHOLE=1; `next dev`
+// serves the whole file, as only a build runs the split.
+const { readSplit } = require('./scripts/sdk-profile.cjs');
+const wasmSplit = process.env.FORGE_WASM_WHOLE === '1' || process.env.NODE_ENV === 'development' ? null : readSplit(WASM_FILE);
 // The shim runs evo-sdk's JS over wasm-sdk's glue and wasm, taken from forge-web's own
 // @dashevo/wasm-sdk. That must be the copy evo-sdk itself resolves (whatever range or peer
 // dependency it declares): a mismatch compiles and then fails at runtime, so fail the build.
@@ -197,11 +202,10 @@ const nextConfig = {
     unoptimized: true,
   },
   env: {
-    // The wasm's size, so the download can show a percentage whatever the host's encoding.
-    FORGE_WASM_SDK_BYTES: String(fs.statSync(WASM_FILE).size),
-    // How many parts scripts/split-wasm.mjs splits it into (scripts/wasm-parts.cjs).
-    // `next dev` serves the whole file: only a build runs the split.
-    FORGE_WASM_SDK_PARTS: String(process.env.NODE_ENV === 'development' ? 1 : wasmParts(fs.statSync(WASM_FILE).size)),
+    // The size of what a page downloads before it reads, so the download can show a percentage
+    // whatever the host's encoding, and how many files the SDK is in.
+    FORGE_WASM_SDK_BYTES: String(wasmSplit?.firstBytes ?? fs.statSync(WASM_FILE).size),
+    FORGE_WASM_SDK_FILES: String(wasmSplit?.files ?? 1),
     // The OpenPGP.js version the app contains (app/licenses/page.tsx).
     FORGE_OPENPGP_VERSION: openpgpVersion,
     // The build's commit ('' unless the build was told): the /mirror wizard pins the Mirror Action
@@ -267,7 +271,8 @@ const nextConfig = {
     config.module.rules.push({
       test: /[\\/]wasm_sdk_bg\.wasm$/,
       type: 'asset/resource',
-      generator: { filename: 'static/wasm/[name].[contenthash:16][ext]', emit: !isServer },
+      // Named for the split, not only for the SDK: another profile makes other files.
+      generator: { filename: `static/wasm/[name].${wasmSplit?.id ?? '[contenthash:16]'}[ext]`, emit: !isServer },
     });
     // Keep the evo-sdk in its own chunk so it loads lazily, post-paint.
     if (!isServer) {

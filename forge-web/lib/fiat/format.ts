@@ -4,13 +4,25 @@ import { isCurrency, validRate, type Currency } from './providers'
 
 export type FiatKind = 'estimate' | 'bound' | 'exact'
 
+const formatters = new Map<Currency, Intl.NumberFormat>()
+
+/** Kept: making one takes a phone longer than formatting a page of amounts with it. */
+function formatterOf(currency: Currency): Intl.NumberFormat {
+  let formatter = formatters.get(currency)
+  if (formatter === undefined) {
+    const digits = currencies[currency]
+    formatter = new Intl.NumberFormat('en-US', {
+      style: 'currency', currency, currencyDisplay: 'symbol',
+      minimumFractionDigits: digits, maximumFractionDigits: digits,
+    })
+    formatters.set(currency, formatter)
+  }
+  return formatter
+}
+
 export function formatFiat(amount: number, currency: Currency): string | null {
   if (!Number.isFinite(amount) || !isCurrency(currency)) return null
-  const digits = currencies[currency]
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency', currency, currencyDisplay: 'symbol',
-    minimumFractionDigits: digits, maximumFractionDigits: digits,
-  }).format(amount)
+  return formatterOf(currency).format(amount)
 }
 
 export function fiatText(dash: number, opts: {

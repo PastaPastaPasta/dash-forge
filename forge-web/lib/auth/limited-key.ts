@@ -23,6 +23,7 @@ import type { GroupTrust } from '../deployments'
 import { CREDITS_PER_DASH } from '../sdk/cost'
 import { authSdk, type WasmKey } from '../sdk/facade'
 import { isQuorumMiss } from '../sdk/unreachable'
+import { wholeSdk } from '../sdk/whole-sdk'
 import type { KeyLimits } from '../view/funds'
 import { retryWhileMissing } from '../view/retry'
 import { errorMessage, shortId } from '../utils'
@@ -79,7 +80,7 @@ export class WrongMasterKeyError extends Error {
 
 /** Refuse `masterWif` unless it is a live MASTER key of `identity` ({@link WrongMasterKeyError}). */
 export async function assertMasterKeyOf(identity: { readonly publicKeys: readonly WasmKey[] }, identityId: string, masterWif: string, network: Network): Promise<void> {
-  const { PrivateKey } = await import('@dashevo/evo-sdk')
+  const { PrivateKey } = await wholeSdk()
   const master = PrivateKey.fromWIF(masterWif)
   try {
     const bytes = master.toBytes()
@@ -197,7 +198,7 @@ export async function registerLimitedKey(
       }
   ),
 ): Promise<LimitedKey> {
-  const { IdentityPublicKeyInCreation, ContractBounds, IdentitySigner, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { IdentityPublicKeyInCreation, ContractBounds, IdentitySigner, PrivateKey } = await wholeSdk()
   const request = params.request ?? defaultLimits()
   if ('trust' in params) await assertGroupHolds(sdk, params.group, params.trust)
   const identity = await authSdk(sdk).identities.fetch(params.identityId)
@@ -340,7 +341,7 @@ export async function disableIdentityKeys(
 
 /** Run `fn` with an IdentitySigner holding only the master key; both are freed after. */
 async function withMasterSigner<T>(masterWif: string, fn: (signer: unknown) => Promise<T>): Promise<T> {
-  const { IdentitySigner, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { IdentitySigner, PrivateKey } = await wholeSdk()
   let master: ReturnType<typeof PrivateKey.fromWIF> | null = null
   let signer: InstanceType<typeof IdentitySigner> | null = null
   try {
@@ -540,7 +541,7 @@ export async function topUpLimitedKey(
   },
 ): Promise<KeyLimits> {
   assertTopUp(params.request)
-  const { IdentitySigner, PrivateKey } = await import('@dashevo/evo-sdk')
+  const { IdentitySigner, PrivateKey } = await wholeSdk()
   const identity = await authSdk(sdk).identities.fetch(params.identityId)
   const k = identity?.publicKeys.find((x) => x.keyId === params.keyId)
   if (!identity || !k) throw new Error(`key ${params.keyId} is not on identity ${params.identityId}`)

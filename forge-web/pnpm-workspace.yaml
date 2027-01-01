@@ -1,9 +1,9 @@
 allowBuilds:
   esbuild: true
   unrs-resolver: true
-# The Platform SDK pin (package.json, 5.1.2, published to npm 2026-12-18 in lockstep with the Rust
+# The Platform SDK pin (package.json, 5.1.3, published to npm 2026-12-24 in lockstep with the Rust
 # PLATFORM_TAG in ../Cargo.toml) is exempt from pnpm's minimum release age: Forge moved to it the
-# day after it was published. tools/check-sdk-pins.sh checks these entries name the pinned version.
+# week after it was published. tools/check-sdk-pins.sh checks these entries name the pinned version.
 minimumReleaseAgeExclude:
-  - '@dashevo/evo-sdk@5.1.2'
-  - '@dashevo/wasm-sdk@5.1.2'
+  - '@dashevo/evo-sdk@5.1.3'
+  - '@dashevo/wasm-sdk@5.1.3'
