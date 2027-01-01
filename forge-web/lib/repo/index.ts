@@ -427,6 +427,7 @@ export {
   forkManifest,
   forkableRef,
   forkRepoV2,
+  ForkUnfinishedError,
   withOwnCopy,
   heldOnPlatform,
   copyGroups,

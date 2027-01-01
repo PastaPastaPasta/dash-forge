@@ -54,6 +54,7 @@ import { manifestUrisProblem, refNameHash, writePackManifest, writeRefUpdate, ty
 import { readRefUpdates, readRefs, resolveRefByHash, type ResolvedRef } from './refs'
 import { readRepoById, toRepoDoc, repoRefOf, type RepoDoc } from './resolveRepo'
 import { createRepo, findMembership, normalizeRepoName } from './writes'
+import { retryUntil } from '../view/retry'
 
 /** One copy of a parent pack, as the plan needs it (a `PackManifest` fits). */
 export type ForkCopy = Pick<
@@ -450,6 +451,8 @@ export interface ForkPlan extends SyncManifests {
   readonly parentRefs: readonly { readonly refName: string }[]
   /** The refs the fork has already (none for a new fork). */
   readonly forkRefs: readonly string[]
+  /** The default branch an existing fork was made with, whatever its parent's is now; null for a new one, or before its config. */
+  readonly defaultBranch: string | null
   /** What still has to be created before anything is copied, in order (none once the fork stands). */
   readonly setup: readonly ('repo' | 'maintainer' | 'config')[]
 }
@@ -471,7 +474,26 @@ export async function planFork(sdk: EvoSDK, parent: RepoRef, fork: RepoRef | nul
     refs: blocked ? [] : planRefs(refs, forkRefs),
     parentRefs: blocked ? [] : planRefs(refs, []),
     forkRefs: forkRefs.filter((r) => refTip(r) !== null).map((r) => r.refName),
+    defaultBranch: config?.config?.defaultBranch || null,
     setup: [...(fork === null ? ['repo' as const] : []), ...(maintainer === null ? ['maintainer' as const] : []), ...(config?.config ? [] : ['config' as const])],
+  }
+}
+
+/** What the person was shown and agreed to copy: the run does not finish without it. */
+export interface ForkExpected {
+  /** Parent packs to record (lowercase hashes). */
+  readonly packs: readonly string[]
+  readonly refs: readonly string[]
+}
+
+/** More reads (1.5 s apart) of a parent that does not show everything it did when the fork was priced. */
+const PARENT_LAG_RETRIES = 5
+
+/** The fork stopped short of everything it was to copy. Running it again finishes it. */
+export class ForkUnfinishedError extends Error {
+  constructor(what: string) {
+    super(`The fork isn't finished: ${what}. Wait a minute, then finish it; nothing is paid for twice.`)
+    this.name = 'ForkUnfinishedError'
   }
 }
 
@@ -534,6 +556,7 @@ export async function forkRepoV2(
     readonly defaultBranchOnly?: boolean
     /** Copy each parent pack to the forker's storage first; without it, packs are by reference. */
     readonly copy?: CopyPack
+    readonly expected?: ForkExpected
   },
   onProgress?: (p: ForkProgress) => void,
 ): Promise<ForkResult> {
@@ -544,6 +567,14 @@ export async function forkRepoV2(
   if (owner === parent.ownerId && name === parent.name) throw new Error('this repository is yours already; pick another name for the fork')
   return exclusive({ forge: parent.forge, ownerId: owner, name }, () => runFork(sdk, auth, parent, { ...input, name }, onProgress))
 }
+
+/** Those of `wanted` that `found` does not hold. */
+const missingFrom = (wanted: readonly string[], found: readonly string[]): string[] => {
+  const has = new Set(found)
+  return wanted.filter((w) => !has.has(w))
+}
+
+const shortRef = (refName: string): string => (refName.startsWith('refs/tags/') ? `${refName.slice('refs/tags/'.length)} tag` : `${refName.replace('refs/heads/', '')} branch`)
 
 async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Parameters<typeof forkRepoV2>[3], onProgress: Parameters<typeof forkRepoV2>[4]): Promise<ForkResult> {
   const { name } = input
@@ -571,7 +602,16 @@ async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Par
   const fork: RepoRef = { forge: parent.forge, repoId: created.repoId, ownerId: owner, name, visibility: 'public' }
 
   onProgress?.({ step: 'manifests', state: 'start' })
-  const [parentManifests, forkManifests] = await Promise.all([readRepoPackManifests(sdk, parent), readRepoPackManifests(sdk, fork)])
+  // A node behind lists fewer packs or branches of the parent than the plan did. Copying those alone
+  // would end in a fork that looks finished without its code, so the rest is waited for.
+  const wanted = input.expected ?? { packs: [], refs: [] }
+  const [parentManifests, forkManifests] = await Promise.all([
+    retryUntil(() => readRepoPackManifests(sdk, parent), (rows) => missingFrom(wanted.packs, rows.map((m) => m.packHash.toLowerCase())).length === 0, PARENT_LAG_RETRIES),
+    readRepoPackManifests(sdk, fork),
+  ])
+  if (missingFrom(wanted.packs, parentManifests.map((m) => m.packHash.toLowerCase())).length > 0) {
+    throw new ForkUnfinishedError(`Platform isn't showing all of ${parent.name}'s code right now`)
+  }
   const forkHas = new Set(forkManifests.filter((m) => m.uploader === owner).map((m) => m.packHash.toLowerCase()))
   const plan = planManifests(parentManifests, forkHas)
   const unreferenceable: string[] = []
@@ -592,11 +632,19 @@ async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Par
   onProgress?.({ step: 'refs', state: 'start' })
   const refsWritten: string[] = []
   if (unreferenceable.length === 0) {
-    const [parentRefs, forkRefs] = await Promise.all([readRefs(sdk, parent), readRefs(sdk, fork)])
+    const tips = (refs: readonly ResolvedRef[]): string[] => refs.filter((r) => refTip(r) !== null).map((r) => r.refName)
+    const [parentRefs, forkRefs] = await Promise.all([
+      retryUntil(() => readRefs(sdk, parent), (refs) => missingFrom(wanted.refs, tips(refs)).length === 0, PARENT_LAG_RETRIES),
+      readRefs(sdk, fork),
+    ])
+    const absent = missingFrom(wanted.refs, [...tips(parentRefs), ...tips(forkRefs)])
+    if (absent.length > 0) throw new ForkUnfinishedError(`Platform isn't showing ${absent.length === 1 ? `${parent.name}'s ${shortRef(absent[0] as string)}` : `${absent.length} of ${parent.name}'s branches and tags`} right now`)
     const defaultBranch = input.defaultBranch || 'main'
     // An interrupted fork keeps the default branch it was made with, whatever its parent's is now.
     const last = clash.kind === 'resume' ? (await readSyncTarget(sdk, fork)).branch : defaultBranch
-    const todo = defaultBranchLast(planRefs(parentRefs, forkRefs, input.defaultBranchOnly === true ? defaultBranch : undefined), last)
+    const lastRef = `refs/heads/${last}`
+    const offered = tips(parentRefs).includes(lastRef)
+    const todo = defaultBranchLast(planRefs(parentRefs, forkRefs, input.defaultBranchOnly === true ? (offered ? last : defaultBranch) : undefined), last)
     for (const { refName, oid } of todo) {
       await writeRefUpdate(sdk, auth, fork, { refName, newOid: oid }, { intent: `fork:${fork.repoId}:ref:${refName}:${oid}` })
       refsWritten.push(refName)
