@@ -121,11 +121,24 @@ vi.mock('./contract-shape', () => ({ contractHasProperty: async () => false }))
 // Every bot here may post members-only (its access notice has its own tests).
 vi.mock('./bot-access', async (orig) => ({ ...(await orig<typeof import('./bot-access')>()), withPostAccess: async (_s: unknown, _r: unknown, bots: readonly string[]) => [...bots] }))
 
+// No vault or pack storage here: letters to bots are sealed and stored by stand-ins (bot-keys.test.ts has the real ones).
+vi.mock('./bot-keys', async (orig) => {
+  const real = await orig<typeof import('./bot-keys')>()
+  const io = (...a: Parameters<typeof real.sdkPostKeyIo>) => ({
+    ...real.sdkPostKeyIo(...a),
+    seal: async (_s: unknown, letters: readonly unknown[]) => letters.map(() => new Uint8Array(1)),
+    store: async () => undefined,
+  })
+  return { ...real, sdkPostKeyIo: io }
+})
+
 let members: Membership[] = []
 let revokeFails = false
 /** A revoke lands, and its answer is lost. */
 let revokeUnconfirmed = false
 let revokeRefused = false
+/** The lookup of the membership finds none, so nothing is deleted, while the list still shows it. */
+let revokeMisses = false
 let failText = 'network: request failed'
 /** Runs once a revoke has landed. */
 let onRevoked: (() => unknown) | null = null
@@ -184,6 +197,7 @@ vi.mock('./writes', async (orig) => {
     },
     revokeMembershipDoc: async (_s: unknown, _a: unknown, _r: unknown, memberId: string, role: string) => {
       if (revokeFails) throw new Error('network: revoke failed')
+      if (revokeMisses) return real.ALREADY_GONE
       members = members.filter((m) => !(m.identity === memberId && m.role === role))
       onRevoked?.()
       if (revokeUnconfirmed) throw new UnconfirmedWriteError('m')
@@ -285,6 +299,7 @@ beforeEach(async () => {
   revokeFails = false
   revokeUnconfirmed = false
   revokeRefused = false
+  revokeMisses = false
   failText = 'network: request failed'
   onRevoked = null
   removedAtWrap.clear()
@@ -1294,14 +1309,24 @@ describe('a removal succeeds only once the key has changed', () => {
     expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
   })
 
+  it('a removal that found nothing to delete is not reported while the list still shows them', async () => {
+    revokeMisses = true
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnconfirmedWriteError)
+    expect((await aliceSession()).resolution.currentEpoch).toBe(0)
+    // gone from the list after all: the key change goes ahead
+    members = members.filter((m) => m.identity !== b58(CAROL))
+    expect(await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')).not.toBe(0)
+  })
+
   it('bots get their post key for a new epoch whose confirmation failed', async () => {
     const BOT = id(0x2b)
     members.push({ identity: b58(BOT), role: 'bot', createdAt: 7 })
-    const sent: number[] = []
+    const sent: unknown[] = []
     let broken = false
     const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', (s) => {
-      const step = s as { kind: string; what?: string; sent?: { epoch: number } }
-      if (step.kind === 'postKeys') sent.push(step.sent!.epoch)
+      const step = s as { kind: string; what?: string; sent?: unknown }
+      if (step.kind === 'postKeys') sent.push(step.sent)
       if (!broken && step.what?.startsWith('the anchor of epoch')) {
         broken = true
         membersFail = 1
@@ -1309,7 +1334,7 @@ describe('a removal succeeds only once the key has changed', () => {
     })
     expect(broken).toBe(true)
     expect(epoch).toBe(1)
-    expect(sent).toEqual([1])
+    expect(sent).toEqual([{ epoch: 1, sent: [b58(BOT)], skipped: [] }])
   })
 
   it('a maintainer who stays is not called removed', async () => {

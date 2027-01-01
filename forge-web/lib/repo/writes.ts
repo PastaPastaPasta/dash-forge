@@ -617,7 +617,7 @@ function alreadyThere(documentId: string | null): WriteResult {
 }
 
 /** A delete of something already gone. */
-const ALREADY_GONE: DeleteResult = { deleted: true, actualCredits: 0 }
+export const ALREADY_GONE: DeleteResult = { deleted: true, actualCredits: 0 }
 
 /** Run a create; a duplicate-unique refusal (the signer's own earlier write) is success. */
 async function createOrExisting(create: () => Promise<WriteResult>, findExisting: () => Promise<string | null> = async () => null): Promise<WriteResult> {

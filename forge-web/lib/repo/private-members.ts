@@ -75,6 +75,7 @@ import {
 } from './private-session'
 import { contractOf, repoSource } from './source'
 import {
+  ALREADY_GONE,
   CONSENT_LAG_RETRIES,
   ConsentMissingError,
   assertNoPlaintext,
@@ -1350,11 +1351,12 @@ const DOCUMENT_NOT_FOUND_CODE = 40101
  * Delete the membership; returns once it is gone. A delete that failed may still have landed, and
  * then the key must change all the same: its error is passed on as it is only while the list still
  * shows them (or a refusal, when no list can be read). A refusal because there is nothing to delete
- * means that it landed. `keyed`: the key changes after it.
+ * means that it landed. Finding no membership to delete sent nothing: the list decides then too.
+ * `keyed`: the key changes after it.
  */
 async function deleteMembership(c: PrivateWriteContext, memberId: string, role: Role, keyed: boolean, stays: boolean): Promise<void> {
   try {
-    await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)
+    if ((await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)) === ALREADY_GONE) throw new UnconfirmedWriteError('')
   } catch (e) {
     const sent = e instanceof UnconfirmedWriteError || (e instanceof ConsensusRefusal && e.code === DOCUMENT_NOT_FOUND_CODE)
     for (let i = 0; i < POLL_ATTEMPTS; i++) {
