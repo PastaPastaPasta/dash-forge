@@ -10,22 +10,40 @@ import { newIntent, type CostPreview } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
 import { redactSecrets } from '@/lib/redact'
 import { copyableProfiles, needsPin, pinPacks, readPinStatus, repoPacks, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
-import { readBrowseManifests } from '@/lib/repo/packs'
-import { readAboutTotals, readPrivateReleaseList } from '@/lib/view/repo-facts'
+import { heldManifests, readBrowseManifests } from '@/lib/repo/packs'
+import { readAboutTotals, readPackBytes, readPrivateReleaseList } from '@/lib/view/repo-facts'
+import { pageReadsDone } from '@/lib/page-reads'
 import { useAsync } from './use-async'
 import { useSdk } from './use-sdk'
 import { useStorageConfig } from './use-storage-config'
 import { useWriteGuard } from './use-write-guard'
 
+/** How long the button's own reads wait for what the page shows. */
+const AFTER_PAGE_MS = 20_000
+
 /**
  * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
  * when every pack is kept on Platform, which stores it permanently.
+ *
+ * A short pack list came with the page. For a longer one, one proved sum says so for a repo with no
+ * git pack on Platform; any other reads its pack list, as a pack stored elsewhere may have a copy on
+ * Platform too. All wait for what the page shows.
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
-  const state = useAsync(async () => needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network }))), [ready, network, repo.repoId], {
-    enabled: ready && sdk !== null && repo.visibility === 'public',
-  })
+  const state = useAsync(
+    async (signal) => {
+      await pageReadsDone({ maxMs: AFTER_PAGE_MS, signal })
+      if (signal.aborted) return null
+      const held = await heldManifests(sdk!, repo, network)
+      if (held !== null) return needsPin(repoPacks(held))
+      const bytes = await readPackBytes(sdk!, repo, network)
+      if (bytes.external > 0 && bytes.platform === 0) return true
+      return needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network })))
+    },
+    [ready, network, repo.repoId],
+    { enabled: ready && sdk !== null && repo.visibility === 'public', weight: 'none' },
+  )
   // A failed read offers Pin: its dialog reads the repo again and says what it finds.
   return state.error !== null ? true : (state.data ?? null)
 }
@@ -61,13 +79,16 @@ export function usePublicPin(repo: RepoRef) {
   const profiles = copyableProfiles(storage.config?.profiles ?? [])
   const fresh = useRef(false)
   const status = useAsync(
-    () => {
+    async (signal) => {
       const opts = { fresh: fresh.current }
       fresh.current = false
+      // Pressing Pin reads at once.
+      if (!opts.fresh) await pageReadsDone({ maxMs: AFTER_PAGE_MS, signal })
+      if (signal.aborted) throw new Error('no longer wanted')
       return readPinStatus(sdk!, repo, identity!, opts)
     },
     [ready, network, repo.repoId, identity ?? ''],
-    { enabled: ready && sdk !== null && identity !== null && repo.visibility === 'public' },
+    { enabled: ready && sdk !== null && identity !== null && repo.visibility === 'public', weight: 'none' },
   )
   const refresh = (): void => {
     fresh.current = true

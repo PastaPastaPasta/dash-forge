@@ -17,10 +17,11 @@
  *
  * A page that shows no ref but the default branch (the issue and PR lists) asks for `refs:
  * 'default'`: a home with that branch alone, cached apart, so a page that lists refs never takes
- * it. Such a page takes a full home when one is cached, since that answers it too.
+ * it. Such a page takes a full home when one is cached, since that answers it too. The repo home asks
+ * for `refs: 'first'`: the full home, shown with its default branch while the other refs are read.
  */
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { useSdk } from '@/hooks/use-sdk'
 import { useAsync, type AsyncState } from '@/hooks/use-async'
@@ -117,7 +118,7 @@ const DEFAULT_REFS_SUFFIX = '\u0000refs=default'
 
 /** @internal Exported for tests. */
 export function homeCacheKey(network: Network, addr: RepoAddress, refs: RepoHomeRefs = 'all'): string {
-  return `${network}/${addr.owner}/${addr.name}/${addr.repoId ?? ''}${refs === 'all' ? '' : DEFAULT_REFS_SUFFIX}`
+  return `${network}/${addr.owner}/${addr.name}/${addr.repoId ?? ''}${refs === 'default' ? DEFAULT_REFS_SUFFIX : ''}`
 }
 
 /** @internal The cache keys a home under `key` may come from, best first: a full home answers every page. */
@@ -193,7 +194,8 @@ function startLoad(sdk: EvoSDK, key: string, network: Network, addr: RepoAddress
   const onStage = startHomeStages(key)
   // This read's cache entry, made below: an early home is told only once the read has awaited.
   const told: { entry?: HomeCacheEntry } = {}
-  const early = refs === 'default' ? (home: RepoHome): void => void (told.entry !== undefined && noteEarlyHome(key, told.entry, home)) : undefined
+  // Not while this tab waits to see its own ref move: the repo home would show its files as they were.
+  const early = refs === 'default' || (refs === 'first' && !awaitingOwnRefMoves()) ? (home: RepoHome): void => void (told.entry !== undefined && noteEarlyHome(key, told.entry, home)) : undefined
   const load = (): Promise<RepoHome | null> => loadRepoHome(sdk, { network, ...addr }, onFound(sdk, network, browse, totals, page.found), { refs, onStage, early })
   // Zero extra reads unless this tab is waiting for its own ref move to show. A home of the
   // default branch alone judges only that branch's moves, and leaves the others to a full home.
@@ -304,6 +306,7 @@ export function useRepoHome(
     [ready, key, recoveries],
     {
       enabled,
+      weight: 'repo',
       // A cached not-found seeds `null` as a REAL settled value (instant "Repo not found");
       // only a cache miss returns undefined (no seed → loading shell).
       // During an outage, and on the re-read after one (`recoveries`), seed from what this tab
@@ -317,6 +320,8 @@ export function useRepoHome(
     },
   )
   const { data, reload: rerun } = state
+  /** The home told before its read settled, while that is what the page shows. */
+  const early = useRef<{ readonly key: string; readonly home: RepoHome } | null>(null)
   /** The home this page is on; null once it is gone. */
   const showing = useRef<string | null>(key)
   useEffect(() => {
@@ -331,7 +336,8 @@ export function useRepoHome(
     const quiet = options?.quiet === true && sdk !== null
     const held = homeCacheKeys(key).map((k) => [k, homeCache.get(k), lastGood.get(k)] as const)
     for (const [k] of held) homeCache.delete(k)
-    if (data !== null) invalidateBrowseContext(repoKey(data.repo))
+    const on = data ?? (early.current?.key === key ? early.current.home : null)
+    if (on !== null) invalidateBrowseContext(repoKey(on.repo))
     let prepared = false
     if (quiet) {
       const again = readAgain.current()
@@ -371,11 +377,15 @@ export function useRepoHome(
   // A list page's home without its refs, from the moment its config is in until its own read
   // settles. Held here: the store drops it when the read settles, a render before this hook's
   // state does.
-  const told = useSyncExternalStore(subscribeEarlyHome, () => earlyHomeOf(key), () => undefined)
-  const early = useRef<{ readonly key: string; readonly home: RepoHome } | null>(null)
-  if (state.settled || state.error !== null) early.current = null
+  // Never for a page that lists refs (`all`), which may be joining the repo home's read.
+  const told = useSyncExternalStore(subscribeEarlyHome, () => (refs === 'all' ? undefined : homeCacheKeys(key).map(earlyHomeOf).find((h) => h !== undefined)), () => undefined)
+  // The repo home keeps showing its files when only the read of the other refs failed.
+  const refsLost = refs === 'first' && state.error !== null
+  if (refs === 'all' || (state.settled && !refsLost)) early.current = null
   else if (told !== undefined) early.current = { key, home: told }
   const shown = early.current?.key === key ? early.current.home : undefined
-  if (shown !== undefined) return { ...state, data: shown, loading: true, settled: true, reload, ready, network, stage }
+  const failed = refsLost && !state.loading
+  const pending = useMemo(() => (shown !== undefined && failed ? { ...shown, refsFailed: true as const } : shown), [shown, failed])
+  if (pending !== undefined) return { ...state, data: pending, error: null, cause: undefined, loading: !failed, settled: true, reload, ready, network, stage }
   return { ...state, reload, ready, network, stage }
 }

@@ -294,6 +294,39 @@ export async function readPackCopies(
   return packsOfKind(copies, kind)[0] ?? null
 }
 
+/** How old the page's own read may be for the readers below: each only saves a read with it. */
+const HELD_MAX_AGE_MS = 60_000
+
+/** Every pack record of a public repo when the page's first read held them all, newest first; else null, with no pack list read. */
+export async function heldManifests(sdk: EvoSDK, repo: RepoRef, network: Network = DEFAULT_NETWORK): Promise<PackManifest[] | null> {
+  const held = await repoChromeTimelines(sdk, repo, { network, maxAgeMs: HELD_MAX_AGE_MS })
+  if (held?.packsWhole !== true) return null
+  const [rows, oracle] = await Promise.all([held.packs(), readRoleOracle(sdk, repo, network)])
+  return [...rows].reverse().map((d) => {
+    const m = toManifest(d)
+    return { ...m, ownerRole: oracle.currentRole(m.uploader) }
+  })
+}
+
+/**
+ * The newest `limit` manifests of a repo, of any kind, newest first, each with its uploader's role
+ * ({@link readRepoPackManifests}): enough for what the last push stored, never a pack list
+ * (`packRef` counts every pack, {@link readPackManifests}). Costs no read when the page's first one
+ * holds every record.
+ */
+export async function readNewestManifests(sdk: EvoSDK, repo: RepoRef, limit: number, network: Network = DEFAULT_NETWORK): Promise<PackManifest[]> {
+  const held = await heldManifests(sdk, repo, network)
+  if (held !== null) return held.slice(0, limit)
+  const [{ documents }, oracle] = await Promise.all([
+    queryDocumentsWithProof(sdk, repoSource(repo).repoQuery(DOC.packManifest, { orderBy: [['$createdAt', 'desc']], limit })),
+    readRoleOracle(sdk, repo, network),
+  ])
+  return documents.map((d) => {
+    const m = toManifest(d)
+    return { ...m, ownerRole: oracle.currentRole(m.uploader) }
+  })
+}
+
 /** The newest manifest of a given kind (the current locator / flatIndex), or null. */
 export async function readNewestManifestOfKind(
   sdk: EvoSDK,

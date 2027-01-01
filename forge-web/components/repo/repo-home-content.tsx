@@ -25,6 +25,7 @@ import {
   decodeTextBlob,
   isLive,
   neverPushed,
+  peekBrowseState,
   pickReadme,
   readBlob,
   readTree,
@@ -74,8 +75,11 @@ import { buttonClass } from '@/components/ui/button'
 import { useFirstPush } from '@/hooks/use-first-push'
 import type { ReloadHome } from '@/hooks/use-repo'
 import { fileEditAccess } from '@/components/repo/file-edit-access'
-import { CachedRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
+import { CachedRootView, FirstRootView, previewFits, UpdatedNote, useUpdatedNote, type RootPreview } from '@/components/repo/cached-root'
 import { rootCacheable, writeRootCache } from '@/lib/view/root-cache'
+import { loadFirstRoot } from '@/lib/view/first-root'
+import type { CommitObject } from '@/lib/view/git-objects'
+import { useSdk } from '@/hooks/use-sdk'
 
 /** The ref bar counts at most this many commits (one read each), then shows `100+`. */
 const HOME_COMMIT_COUNT_CAP = 100
@@ -147,13 +151,45 @@ export function RepoHomeContent({
   const unfinished = !refParam && Boolean(home.v2.forkOf) && home.refsPending !== true && !home.branches.some((b) => b.refName === `refs/heads/${home.defaultBranch}`)
   if (!tipOid || unfinished) return <BeingMadePublicState home={home} empty={home.v2.forkOf ? <UnfinishedFork home={home} reload={reload} otherwise={unborn} /> : unborn} loading={<LoadingBlock label="Reading this repo" />} />
 
+  return <RootFromPacks {...{ home, addr, selected, tipOid, refParam, reload, usable, cached }} />
+}
+
+/** The branch's files once its packs can be browsed; until then the last-seen list, or the one its last push holds. */
+function RootFromPacks({
+  home,
+  addr,
+  selected,
+  tipOid,
+  refParam,
+  reload,
+  usable,
+  cached,
+}: {
+  home: RepoHome
+  addr: RepoAddress
+  selected: SelectedRef
+  tipOid: string
+  refParam: string
+  reload?: ReloadHome
+  usable: RootPreview | null
+  cached: JSX.Element | null
+}): JSX.Element {
+  const { sdk, ready } = useSdk()
+  const { repo } = home
+  // Not once the packs can be browsed (another page's context, a retired last-seen list): the list is read there.
+  const first = useAsync(
+    async () => (peekBrowseState(repoKey(repo)) === undefined ? loadFirstRoot(sdk!, repo, tipOid) : null),
+    [repo.repoId, tipOid, ready],
+    { enabled: cached === null && ready && sdk !== null && !selected.pinned },
+  ).data
+  const meanwhile = cached ?? (first === null ? null : <FirstRootView root={first} refName={selected.name} addr={addr} refParam={refParam} />)
   return (
-    <BrowseBoundary repo={home.repo} addr={addr} loading={cached}>
+    <BrowseBoundary repo={repo} addr={addr} loading={meanwhile} loadingClassName="max-lg:min-h-screen">
       {(reader, retry) => (
         // An annotated tag (a release) is peeled to its commit first (L-01): the listing, the
         // commit count and the commit column all key on the commit.
-        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={cached ?? <LoadingBlock fill label="Reading root tree" />}>
-          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} preview={usable} cached={cached} />}
+        <ResolvedTip reader={reader} retry={retry} repo={home.repo} tip={tipOid} pinned={selected.pinned !== undefined} name={selected.name} addr={addr} refParam={refParam} accepts="commit" label="Reading root tree" loading={meanwhile ?? <LoadingBlock fill label="Reading root tree" />}>
+          {(tip) => <RootBody reader={reader} retry={retry} tipOid={tip.oid} home={home} addr={addr} selected={selected} refParam={refParam} reloadHome={reload} preview={usable} cached={meanwhile} known={first?.tip === tip.oid ? first.commit : undefined} />}
         </ResolvedTip>
       )}
     </BrowseBoundary>
@@ -171,6 +207,7 @@ function RootBody({
   reloadHome,
   preview,
   cached,
+  known,
 }: {
   reader: BrowseReader
   /** Re-resolve the browse context ({@link BrowseBoundary}): a tip newer than the reader (L-09). */
@@ -182,8 +219,10 @@ function RootBody({
   refParam: string
   reloadHome?: () => void
   preview: RootPreview | null
-  /** The last-seen list, shown until this one is read. */
+  /** The list shown until this one is read: the last-seen one, or the last push's. */
   cached: JSX.Element | null
+  /** The tip commit, when it was read already. */
+  known?: CommitObject
 }): JSX.Element {
   const { role } = useViewerRole(home.repo)
   const editAccess = fileEditAccess({ home, role, selected })
@@ -269,7 +308,7 @@ function RootBody({
     <div className="space-y-4">
       <RecentPushBanner home={home} addr={addr} />
       <div className="flex flex-wrap items-center gap-2 text-dense text-anvil-500 dark:text-anvil-400">
-        <RefSwitcher home={home} addr={addr} current={selected} />
+        <RefSwitcher home={home} addr={addr} current={selected} onRetry={reloadHome} />
         <Link
           href={commitsHref}
           className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-anvil-700 hover:bg-anvil-100 coarse:min-h-11 dark:text-anvil-200 dark:hover:bg-anvil-800"
@@ -305,7 +344,7 @@ function RootBody({
         addr={addr}
         basePath=""
         refParam={refParam}
-        header={<LatestCommit reader={reader} tipOid={tipOid} addr={addr} />}
+        header={<LatestCommit reader={reader} tipOid={tipOid} addr={addr} known={known} />}
         commitColumn={(name) => <CommitCell commit={lastCommits.found.get(name)} column={lastCommits} addr={addr} />}
       />
       <SearchOlderHistory column={lastCommits} />

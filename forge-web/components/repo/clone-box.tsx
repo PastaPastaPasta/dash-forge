@@ -422,9 +422,10 @@ function ZipDownload({ home, addr, selected }: { home: RepoHome; addr: RepoAddre
           <Button
             size="sm"
             onClick={() => void run()}
-            disabled={busy || state.kind !== 'ready'}
+            // The archive can name the repo's tags (export-subst), so it waits for them.
+            disabled={busy || state.kind !== 'ready' || home.refsPending === true}
             loading={busy}
-            title={state.kind === 'ready' ? `Download .zip of ${selected.name} (built in your browser, up to ${formatBytes(ZIP_MAX_BYTES)})` : 'Available once the code loads'}
+            title={state.kind === 'ready' && home.refsPending !== true ? `Download .zip of ${selected.name} (built in your browser, up to ${formatBytes(ZIP_MAX_BYTES)})` : state.kind === 'ready' ? 'Available once the branches and tags load' : 'Available once the code loads'}
             data-testid="zip-download"
           >
             {busy ? null : <Download className="h-3.5 w-3.5" aria-hidden />}

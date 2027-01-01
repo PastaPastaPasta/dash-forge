@@ -68,10 +68,11 @@ export function AppShell({
       <ClockSkewBanner />
       <LowFundsBanner />
       <PasskeyOffer />
+      {/* A screen high on phones: the footer never shows under a page still loading, then jumps away. */}
       <main
         id="main"
         tabIndex={-1}
-        className={`mx-auto w-full flex-1 px-4 py-6 outline-none sm:px-6 ${wide ? 'max-w-[1280px]' : 'max-w-[1080px]'}`}
+        className={`mx-auto w-full flex-1 max-lg:min-h-screen px-4 py-6 outline-none sm:px-6 ${wide ? 'max-w-[1280px]' : 'max-w-[1080px]'}`}
       >
         {/* A failed trust anchor heads every page and withholds it (QW-004). */}
         {contractsMissing !== null && !staticContent ? <ContractsMissingState detail={contractsMissing} /> : <TrustAnchorGate>{children}</TrustAnchorGate>}

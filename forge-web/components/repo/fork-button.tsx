@@ -17,7 +17,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Check, GitFork, Loader2 } from 'lucide-react'
 
-import { checkFork, descriptionProblem, forkRepoV2, normalizeRepoName, planFork, type ForkCheck, type ForkStep, type RepoRef } from '@/lib/repo'
+import { checkFork, descriptionProblem, ForkUnfinishedError, forkRepoV2, normalizeRepoName, planFork, type ForkCheck, type ForkStep, type RepoRef } from '@/lib/repo'
 import { CopyFailed, forkCopier, forkCopyProfile, pricedManifests, type CopyState } from '@/lib/storage/pin-copies'
 import { redactSecrets } from '@/lib/redact'
 import { withoutMirrorMarker } from '@/lib/view/mirror-source'
@@ -134,7 +134,6 @@ export function ForkDialog({
   const [description, setDescription] = useState(() => withoutMirrorMarker(defaults.description))
   // The "default branch only" box as the person left it; null until they touch it.
   const [onlyPicked, setOnlyPicked] = useState<boolean | null>(null)
-  const defaultRef = `refs/heads/${defaults.defaultBranch}`
   const descriptionError = descriptionProblem(description)
   const [check, setCheck] = useState<ForkCheck | null>(null)
   const [checkError, setCheckError] = useState<string | null>(null)
@@ -197,6 +196,10 @@ export function ForkDialog({
   const plan = intoId === null ? fresh : missing
   const p = plan.data
   const parentRefs = p?.parentRefs ?? []
+  // A fork already begun keeps the default branch it was made with, while its parent still has it.
+  const own = p?.defaultBranch ?? null
+  const defaultBranch = own !== null && parentRefs.some((r) => r.refName === `refs/heads/${own}`) ? own : defaults.defaultBranch
+  const defaultRef = `refs/heads/${defaultBranch}`
 
   // GitHub's default: the default branch alone. A fork that has other refs of its parent's was
   // copying them all (its default branch goes last), so finishing it takes the rest too.
@@ -255,11 +258,11 @@ export function ForkDialog({
             sdk,
             tag(signer),
             parent,
-            { name: normalized, description: description.trim(), defaultBranch: defaults.defaultBranch, defaultBranchOnly: defaultOnly, ...(copy ? { copy } : {}) },
-            (p) =>
+            { name: normalized, description: description.trim(), defaultBranch: defaults.defaultBranch, defaultBranchOnly: defaultOnly, ...(copy ? { copy } : {}), ...(p === null ? {} : { expected: { packs: p.manifests.map((m) => m.packHash), refs: refs.map((r) => r.refName) } }) },
+            (step) =>
               setProgress((prev) => ({
                 ...(prev ?? {}),
-                [p.step]: { state: p.state === 'start' ? 'running' : 'done', ...(p.total ? { count: `${p.done ?? 0} of ${p.total}` } : {}) },
+                [step.step]: { state: step.state === 'start' ? 'running' : 'done', ...(step.total ? { count: `${step.done ?? 0} of ${step.total}` } : {}) },
               })),
           )
           if (r.unreferenceable.length > 0) throw new IncompleteFork(r.unreferenceable.length)
@@ -271,7 +274,7 @@ export function ForkDialog({
       setError(
         e instanceof IncompleteFork
           ? `Forked, but ${e.packs} of the parent's packs have no copy a fork can point at, so no branches were copied. Push your branches to the fork.`
-          : e instanceof CopyFailed
+          : e instanceof CopyFailed || e instanceof ForkUnfinishedError
             ? e.message
             : redactSecrets(guard.failed(e)),
       )
@@ -414,7 +417,7 @@ export function ForkDialog({
                           data-testid="fork-default-only"
                         />
                         <span>
-                          Copy the <span className="font-mono">{defaults.defaultBranch}</span> branch only
+                          Copy the <span className="font-mono">{defaultBranch}</span> branch only
                           <span className="block text-[12px] text-anvil-600 dark:text-anvil-400">
                             {parent.name} has {plural(branchCount(parentRefs), 'branch', 'branches')} and {plural(parentRefs.length - branchCount(parentRefs), 'tag')}; each one copied
                             is a signed write.{defaultOnly ? ' Untick to copy them all.' : ''}
@@ -437,7 +440,7 @@ export function ForkDialog({
                     )}
                     {defaultOnly && !parentRefs.some((r) => r.refName === defaultRef) && parentRefs.length > 0 ? (
                       <p className="text-[12px] text-caution-700 dark:text-caution-400" data-testid="fork-no-default">
-                        {parent.name} has no <span className="font-mono">{defaults.defaultBranch}</span> branch yet: untick to copy its other branches.
+                        {parent.name} has no <span className="font-mono">{defaultBranch}</span> branch yet: untick to copy its other branches.
                       </p>
                     ) : null}
                     {p.unreferenceable.length > 0 ? (

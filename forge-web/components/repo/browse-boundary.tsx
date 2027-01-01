@@ -128,6 +128,7 @@ export function BrowseBoundary({
   addr,
   unreachable,
   loading,
+  loadingClassName,
   whileLoading,
   hold = false,
   children,
@@ -142,6 +143,8 @@ export function BrowseBoundary({
   unreachable?: (card: JSX.Element) => JSX.Element
   /** What shows while the browse context resolves, instead of the spinner. */
   loading?: ReactNode
+  /** The spinner's box: the height it holds for what replaces it, so the page below does not move. */
+  loadingClassName?: string
   /** Mounted beside the loading state only (no layout): work the page holds open until it can read. */
   whileLoading?: ReactNode
   /**
@@ -204,7 +207,11 @@ export function BrowseBoundary({
     case 'loading':
       return (
         <>
-          {loading ?? <BrowseLoading repoKey={key} label={state.label} />}
+          {loading ?? (
+            <div className={loadingClassName}>
+              <BrowseLoading repoKey={key} label={state.label} />
+            </div>
+          )}
           {whileLoading}
         </>
       )

@@ -9,14 +9,15 @@
 
 import Link from 'next/link'
 import type { ObjectReader } from '@/lib/view'
-import { parseCommit } from '@/lib/view/git-objects'
+import { parseCommit, type CommitObject } from '@/lib/view/git-objects'
 import { commitSubject, timeAgo } from '@/lib/view'
 import { useAsync } from '@/hooks/use-async'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
 import { Oid } from '@/components/ui/oid'
 
-export function LatestCommit({ reader, tipOid, addr }: { reader: ObjectReader; tipOid: string; addr: RepoAddress }): JSX.Element {
-  const commit = useAsync(async () => parseCommit((await reader.readObject(tipOid)).bytes), [tipOid], {})
+/** `known`: the tip commit, when the page has read it already. */
+export function LatestCommit({ reader, tipOid, addr, known }: { reader: ObjectReader; tipOid: string; addr: RepoAddress; known?: CommitObject }): JSX.Element {
+  const commit = useAsync(async () => known ?? parseCommit((await reader.readObject(tipOid)).bytes), [tipOid], { initial: () => known })
   const c = commit.data
   return (
     <div className="flex min-h-11 items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense dark:border-anvil-800 dark:bg-anvil-900" data-testid="latest-commit">

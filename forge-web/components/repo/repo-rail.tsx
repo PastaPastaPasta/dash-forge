@@ -130,11 +130,11 @@ function About({ home, addr, selected }: { home: RepoHome; addr: RepoAddress; se
         </Row>
         {pushed ? (
           <>
-            <Row icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />} label="Branches" href={repoHref('/repo/branches', addr)}>
-              {home.branches.filter(isLive).length}
+            <Row icon={<GitBranch className="h-3.5 w-3.5" aria-hidden />} label="Branches" href={repoHref('/repo/branches', addr)} busy={home.refsPending === true && home.refsFailed !== true}>
+              {home.refsFailed ? 'View' : home.refsPending ? '…' : home.branches.filter(isLive).length}
             </Row>
-            <Row icon={<Tag className="h-3.5 w-3.5" aria-hidden />} label="Tags" href={repoHref('/repo/tags', addr)}>
-              {home.tags.filter(isLive).length}
+            <Row icon={<Tag className="h-3.5 w-3.5" aria-hidden />} label="Tags" href={repoHref('/repo/tags', addr)} busy={home.refsPending === true && home.refsFailed !== true}>
+              {home.refsFailed ? 'View' : home.refsPending ? '…' : home.tags.filter(isLive).length}
             </Row>
             {/* A private repo's count is the member's decrypted list's, never the proved sum
                 (readAboutTotals); a reader without keys never gets this far. */}

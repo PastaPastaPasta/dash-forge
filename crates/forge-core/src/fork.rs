@@ -318,6 +318,22 @@ pub fn default_branch_last(
     head
 }
 
+/// The one branch a `--default-branch-only` fork copies: the default branch it was made with
+/// (`own`), while the parent still has it, else the one asked for. An interrupted fork whose parent
+/// changed its default branch since would otherwise never get its own, and never be finished.
+/// Parity: forge-web `runFork`.
+fn only_branch<'a>(parent: &[(String, RefState)], own: &'a str, asked: &'a str) -> &'a str {
+    let name = format!("refs/heads/{own}");
+    let offered = parent
+        .iter()
+        .any(|(n, s)| *n == name && crate::rules::tip_of(s).is_some());
+    if offered {
+        own
+    } else {
+        asked
+    }
+}
+
 /// What syncing a fork's branch with its parent's branch does (GitHub's "Sync fork").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -619,13 +635,15 @@ pub async fn fork_repo(
             Some(_) => svc.read_default_branch(&fork).await?,
             None => None,
         };
+        let parent_refs = svc.read_refs(parent).await?;
+        let last = own_default.as_deref().unwrap_or(&opts.default_branch);
         default_branch_last(
             plan_refs(
-                &svc.read_refs(parent).await?,
+                &parent_refs,
                 &svc.read_refs(&fork).await?,
-                default_branch_only.then_some(opts.default_branch.as_str()),
+                default_branch_only.then(|| only_branch(&parent_refs, last, &opts.default_branch)),
             ),
-            own_default.as_deref().unwrap_or(&opts.default_branch),
+            last,
         )
     } else {
         Vec::new()
@@ -849,6 +867,21 @@ mod tests {
             vec![("refs/heads/new".to_string(), "cc".to_string())]
         );
         assert_eq!(plan_refs(&parent, &[], None).len(), 3);
+    }
+
+    #[test]
+    fn an_interrupted_fork_copies_the_default_branch_it_was_made_with() {
+        let at = |name: &str, oid: &str| {
+            let state = RefState::Resolved {
+                oid: oid.into(),
+                author: "a".into(),
+                created_at: 1,
+            };
+            (name.to_string(), state)
+        };
+        let parent = [at("refs/heads/main", "aa"), at("refs/heads/old", "bb")];
+        assert_eq!(only_branch(&parent, "old", "main"), "old");
+        assert_eq!(only_branch(&parent[..1], "old", "main"), "main");
     }
 
     #[test]

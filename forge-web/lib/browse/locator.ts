@@ -141,60 +141,43 @@ export class ObjectLocator {
    */
   static merge(parts: readonly ObjectLocator[]): ObjectLocator {
     if (parts.length === 1) return parts[0] as ObjectLocator
-    // Rows sort by their first OID_LEN+2 bytes: the oid, then packRef big-endian. That IS
-    // the (oid, packRef) order, so a plain byte comparison drives the k-way merge.
-    const KEY = OID_LEN + 2
-    const cursors = new Array<number>(parts.length).fill(0)
-    const rows: Uint8Array[] = []
-    for (;;) {
-      let pick = -1
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i] as ObjectLocator
-        if ((cursors[i] as number) >= part.count) continue
-        if (pick < 0) {
-          pick = i
-          continue
-        }
-        const best = parts[pick] as ObjectLocator
-        const cmp = compareBytes(
-          part.row(cursors[i] as number),
-          best.row(cursors[pick] as number),
-          KEY,
-        )
-        if (cmp < 0) pick = i
-      }
-      if (pick < 0) break
-      const chosen = parts[pick] as ObjectLocator
-      const row = chosen.row(cursors[pick] as number)
-      cursors[pick] = (cursors[pick] as number) + 1
-      // Collapse only exact (oid, packRef) duplicates — the same pack indexed twice.
-      for (let j = 0; j < parts.length; j++) {
-        const part = parts[j] as ObjectLocator
-        while (
-          (cursors[j] as number) < part.count &&
-          compareBytes(part.row(cursors[j] as number), row, KEY) === 0
-        ) {
-          cursors[j] = (cursors[j] as number) + 1
-        }
-      }
-      rows.push(row)
+    const all = (from: number, to: number): Uint8Array => {
+      if (to - from === 0) return new Uint8Array(0)
+      if (to - from === 1) return (parts[from] as ObjectLocator).bytes.subarray(FANOUT_LEN)
+      const mid = (from + to) >>> 1
+      return mergeRuns(all(from, mid), all(mid, to))
     }
-    return ObjectLocator.fromSortedRows(rows)
+    return ObjectLocator.fromSortedRows(all(0, parts.length))
   }
 
-  /** Assemble `fanout || rows` from rows already sorted ascending by OID. */
-  private static fromSortedRows(rows: readonly Uint8Array[]): ObjectLocator {
-    const bytes = new Uint8Array(FANOUT_LEN + rows.length * LOCATOR_ROW_LEN)
+  /**
+   * Assemble `fanout || rows` from rows already in `(oid, packRef)` order, one after the other; of
+   * rows with the same `(oid, packRef)` (the same pack indexed twice) the first is kept.
+   */
+  private static fromSortedRows(rows: Uint8Array): ObjectLocator {
+    const bytes = new Uint8Array(FANOUT_LEN + rows.length)
     const counts = new Uint32Array(256)
-    for (const r of rows) counts[r[0] as number] = (counts[r[0] as number] as number) + 1
+    let end = FANOUT_LEN
+    // Copied a run at a time: a repeat ends the run before it.
+    let run = 0
+    for (let at = 0; at < rows.length; at += LOCATOR_ROW_LEN) {
+      if (at > 0 && compareKeys(rows, at - LOCATOR_ROW_LEN, rows, at) === 0) {
+        bytes.set(rows.subarray(run, at), end)
+        end += at - run
+        run = at + LOCATOR_ROW_LEN
+        continue
+      }
+      counts[rows[at] as number] = (counts[rows[at] as number] as number) + 1
+    }
+    bytes.set(rows.subarray(run), end)
+    end += rows.length - run
     const view = new DataView(bytes.buffer)
     let cum = 0
     for (let b = 0; b < 256; b++) {
       cum += counts[b] as number
       view.setUint32(b * 4, cum, false)
     }
-    rows.forEach((r, i) => bytes.set(r, FANOUT_LEN + i * LOCATOR_ROW_LEN))
-    return new ObjectLocator(bytes, rows.length)
+    return new ObjectLocator(end === bytes.length ? bytes : bytes.slice(0, end), cum)
   }
 
   /** The serialized `fanout || rows` bytes. Parity: forge-core `ObjectLocator::as_bytes`. */
@@ -232,7 +215,9 @@ export class ObjectLocator {
     }
     if (identity) return this
     if (!sorted) rows.sort((a, b) => compareBytes(a, b, OID_LEN + 2))
-    return ObjectLocator.fromSortedRows(rows)
+    const joined = new Uint8Array(rows.length * LOCATOR_ROW_LEN)
+    rows.forEach((r, i) => joined.set(r, i * LOCATOR_ROW_LEN))
+    return ObjectLocator.fromSortedRows(joined)
   }
 
   /** {@link packRefsCovered}, scanned once (the rows never change). */
@@ -306,6 +291,61 @@ export class ObjectLocator {
     const lo = b === 0 ? 0 : this.fanout(b - 1)
     return this.bytes.subarray(this.rowStart(lo), this.rowStart(this.fanout(b)))
   }
+}
+
+/** The bytes a row is ordered by: its oid, then its `packRef` (big-endian). */
+const ROW_KEY_LEN = OID_LEN + 2
+
+/** Compare the `(oid, packRef)` of the row at byte `i` of `x` with that of the row at byte `j` of `y`. */
+function compareKeys(x: Uint8Array, i: number, y: Uint8Array, j: number): number {
+  for (let k = 0; k < ROW_KEY_LEN; k++) {
+    const d = (x[i + k] as number) - (y[j + k] as number)
+    if (d !== 0) return d
+  }
+  return 0
+}
+
+/**
+ * Two runs of rows, each in `(oid, packRef)` order, as one; a row of `a` comes before its equal in
+ * `b`. One index usually holds nearly every row and the others a push each, so the longer run is
+ * copied in stretches between the shorter one's rows, each found by binary search: merging row by
+ * row held a phone's page for most of a second.
+ */
+function mergeRuns(a: Uint8Array, b: Uint8Array): Uint8Array {
+  const [long, short] = a.length >= b.length ? [a, b] : [b, a]
+  const longFirst = long === a
+  const out = new Uint8Array(a.length + b.length)
+  let from = 0
+  let end = 0
+  for (let s = 0; s < short.length; s += LOCATOR_ROW_LEN) {
+    const before = (row: number): boolean => {
+      const d = compareKeys(long, row * LOCATOR_ROW_LEN, short, s)
+      return d < 0 || (d === 0 && longFirst)
+    }
+    let lo = from / LOCATOR_ROW_LEN
+    let hi = long.length / LOCATOR_ROW_LEN
+    // Double the step first: runs of like size have their next row close by.
+    for (let step = 1; lo + step < hi; step *= 2) {
+      if (!before(lo + step)) {
+        hi = lo + step
+        break
+      }
+      lo += step
+    }
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (before(mid)) lo = mid + 1
+      else hi = mid
+    }
+    const to = lo * LOCATOR_ROW_LEN
+    out.set(long.subarray(from, to), end)
+    end += to - from
+    from = to
+    out.set(short.subarray(s, s + LOCATOR_ROW_LEN), end)
+    end += LOCATOR_ROW_LEN
+  }
+  out.set(long.subarray(from), end)
+  return out
 }
 
 /** Compare the first `n` bytes of two rows. */

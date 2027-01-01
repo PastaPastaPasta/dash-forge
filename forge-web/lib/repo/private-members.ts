@@ -1289,7 +1289,8 @@ type Dropped = readonly { readonly identity: string; readonly role?: Role }[]
 
 /** An error's message as the reason inside another sentence. */
 export const reasonOf = (e: unknown): string =>
-  (e instanceof MembersUnsettledError ? 'the member list is still changing on Platform' : isNoAnswer(e) ? "Dash Platform didn't answer" : e instanceof Error ? e.message : String(e)).replace(/\.$/, '')
+  // An unconfirmed write's own text says to try again from where it was made, which is not where these send the reader.
+  (e instanceof UnconfirmedWriteError ? "it isn't visible on Platform yet" : e instanceof MembersUnsettledError ? 'the member list is still changing on Platform' : isNoAnswer(e) ? "Dash Platform didn't answer" : e instanceof Error ? e.message : String(e)).replace(/\.$/, '')
 
 /** What a removal did, for its errors: `stays` for someone who keeps another role (a Bot included). */
 const removed = (stays: boolean): string => (stays ? 'their Maintain access was removed' : 'the member was removed')
@@ -1328,13 +1329,13 @@ async function afterRevoke(c: PrivateWriteContext, e: unknown, drop: Dropped, st
   if (repairs) {
     return new PrivateMembersError(
       e instanceof MembersUnsettledError
-        ? `${removed(stays)}, but the key wasn't rotated because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.`
-        : `${removed(stays)}, but the key was not rotated yet (${reasonOf(e)}). Open Repair on the repo page to finish.`,
+        ? `${removed(stays)}, but the key hasn't changed yet: Platform is still updating the member list. In a minute, open Repair on the repo page to finish.`
+        : `${removed(stays)}, but the key hasn't changed yet (${reasonOf(e)}). Open Repair on the repo page to finish.`,
       'E310',
     )
   }
   return new PrivateMembersError(
-    `${removed(stays)}, but the key change wasn't confirmed (${reasonOf(e)})${left ? ', so they may still read what is written next' : ''}. ${rotateByHand(c.repo)}.`,
+    `${removed(stays)}, but the key change isn't confirmed (${reasonOf(e)})${left ? ', so they may still read what is written next' : ''}. ${rotateByHand(c.repo)}.`,
     'E310',
   )
 }
@@ -1371,10 +1372,10 @@ async function deleteMembership(c: PrivateWriteContext, memberId: string, role: 
     // (as unconfirmed, the dialog checks again by itself, which finishes the removal and its key change)
     throw new UnconfirmedWriteError(
       e instanceof UnconfirmedWriteError ? e.documentId : '',
-      `The removal isn't confirmed (${sent ? 'not yet visible on Platform' : reasonOf(e)})${
+      `The removal isn't confirmed yet (${sent ? "it isn't visible on Platform" : reasonOf(e)})${
         keyed
-          ? `, and the key hasn't changed yet. Check again from here to finish both. If they are no longer listed${stays ? ' with Maintain access' : ''}, finish the key change instead. ${rotateByHand(c.repo)}.`
-          : '. Check again from here to finish it.'
+          ? `, and the key hasn't changed. Check again here to finish both. If they're already gone from the list${stays ? ' of maintainers' : ''}, only the key is left. ${rotateByHand(c.repo)}.`
+          : '. Check again here to finish it.'
       }`,
     )
   }
@@ -1384,8 +1385,8 @@ async function deleteMembership(c: PrivateWriteContext, memberId: string, role: 
 function notSharedYet(e: unknown, stays: boolean): Error {
   return new PrivateMembersError(
     e instanceof MembersUnsettledError
-      ? `${removed(stays)} and the key was rotated, but it wasn't shared with everyone yet because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.`
-      : `${removed(stays)} and the key was rotated, but the check after it didn't finish (${reasonOf(e)}). If the repo page shows Repair, run it.`,
+      ? `${removed(stays)} and the key was changed, but not everyone has the new one yet: Platform is still updating the member list. In a minute, open Repair on the repo page to finish.`
+      : `${removed(stays)} and the key was changed, but the last check didn't finish (${reasonOf(e)}). If the repo page shows Repair, run it.`,
     'E310',
   )
 }

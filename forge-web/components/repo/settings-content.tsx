@@ -15,7 +15,7 @@ import { useOrgRequester } from '@/components/org/use-org-requester'
 import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { repoHref, useParam } from '@/hooks/use-query-param'
 import { ADD_SELF_PARAM, defaultAddRole } from '@/lib/org/repo-access'
 import { Fingerprint } from 'lucide-react'
@@ -35,7 +35,7 @@ import type { Membership, Role as MemberRole } from '@/lib/rules/v2'
 import { NetworkBadge } from '@/components/ui/network-badge'
 import { previewCreate, previewDelete } from '@/lib/sdk'
 import { ROLE_LABEL, addBotText, grantableRoles, holdsMembersKey, membershipTitle } from '@/lib/rules/roles'
-import { namedAction } from '@/lib/spend-toast'
+import { namedAction, type SpendActionLabels } from '@/lib/spend-toast'
 import { RoleBadge, RolePicker, RoleSummary } from '@/components/repo/role-picker'
 import { useWriteGuard } from '@/hooks/use-write-guard'
 import { useSdk } from '@/hooks/use-sdk'
@@ -76,6 +76,14 @@ import { shortId } from '@/lib/utils'
 type MemberAction =
   | { readonly kind: 'grant' | 'revoke'; readonly member: string; readonly role: MemberRole }
   | { readonly kind: 'change'; readonly member: string; readonly role: MemberRole; readonly to: MemberRole }
+
+/** Whether the member list shows a change as made. */
+function listShows(a: MemberAction, rows: readonly Membership[]): boolean {
+  const holds = (role: MemberRole): boolean => rows.some((m) => m.identity === a.member && m.role === role)
+  return a.kind === 'change' ? holds(a.to) && !holds(a.role) : holds(a.role) === (a.kind === 'grant')
+}
+
+const makesMaintainer = (a: MemberAction): boolean => (a.kind === 'grant' ? a.role : a.kind === 'change' ? a.to : null) === 'maintainer'
 
 export function SettingsContent({ home, reload }: { home: RepoHome; reload: () => void }): JSX.Element {
   // QW-079: a private repo's settings are its members' (GitHub answers anyone else with a 404).
@@ -164,6 +172,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
   const [rotate, setRotate] = useState(false)
   // The identity the owner tried to add before they accepted: the invite is pending on them.
   const [awaiting, setAwaiting] = useState<string | null>(null)
+  // A change that was made but that the member list does not show yet.
+  const [unlisted, setUnlisted] = useState<MemberAction | null>(null)
   // A member added to a repo with members-only content before they have an encryption key.
   const [noKeyYet, setNoKeyYet] = useState<string | null>(null)
   const [memberId, setMemberId] = useState('')
@@ -219,6 +229,20 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       orgCost(a),
     )
   }
+  /** How this action ended: `sentOnly` when it was sent but the member list does not show it. Its own, as its toast may outlast it. */
+  const outcome = useMemo(() => ({ of: action, sentOnly: false }), [action])
+  const memberToast = (title: string): SpendActionLabels => ({ running: title, done: () => (outcome.sentOnly ? 'Change sent, not listed yet' : title) })
+  /** Read the member list again for the change it did not show. */
+  const checkList = async (): Promise<void> => {
+    if (!sdk || unlisted === null) return
+    invalidateMembers(repo, network)
+    const rows = await readMembershipsCached(sdk, repo, network).catch(() => null)
+    if (rows !== null && listShows(unlisted, rows)) {
+      setUnlisted(null)
+      if (makesMaintainer(unlisted)) share.afterAdd(unlisted.member)
+    }
+    members.reload()
+  }
   const runAction = async (intent: string): Promise<void> => {
     if (orgOwned) return runOrgAction(intent)
     if (!sdk || !signer || !action) throw new Error('sign in to continue')
@@ -229,6 +253,8 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       if (e instanceof ConsentMissingError) awaitingConsent = true
       throw e
     }
+    setUnlisted(null)
+    outcome.sentOnly = false
     try {
       await envFlow.run(async () => {
         if (action.kind === 'change') {
@@ -276,20 +302,21 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     // The write landed, but the node the next read hits may be a block behind: re-read until
     // the change shows (then it is what the cache holds), else keep the last answer.
     const done = action
-    const shows = (rows: Membership[]): boolean =>
-      done.kind === 'change'
-        ? rows.some((m) => m.identity === done.member && m.role === done.to)
-        : rows.some((m) => m.identity === done.member && m.role === done.role) === (done.kind === 'grant')
     const confirmed = await retryWhileMissing(async () => {
       invalidateMembers(repo, network)
-      return shows(await readMembershipsCached(sdk, repo, network)) ? true : null
+      return listShows(done, await readMembershipsCached(sdk, repo, network)) ? true : null
     }, 8)
+    setUnlisted(confirmed === true ? null : done)
+    outcome.sentOnly = confirmed !== true
     // A maintainer again, and it reads back: this tab grants them the owner's storage again.
-    if (confirmed === true && ((done.kind === 'grant' && done.role === 'maintainer') || (done.kind === 'change' && done.to === 'maintainer'))) share.afterAdd(done.member)
+    if (confirmed === true && makesMaintainer(done)) share.afterAdd(done.member)
     // Once the removal reads back: the owner's storage moves to a new epoch without them.
     if (done.role === 'maintainer' && (done.kind === 'revoke' || (done.kind === 'change' && done.to !== 'maintainer'))) {
       setRotate(await share.afterRemoval(done.member).catch(() => false))
     }
+    // The notice under the list says what is left: the dialog closes without its "Done". Last, as a
+    // dialog opened before this run ends would take its outcome.
+    if (confirmed !== true) setAction(null)
     members.reload()
   }
   const maintainer = viewerRole === 'maintainer'
@@ -402,6 +429,18 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
             )}
           </div>
         )}
+        {unlisted !== null && !listShows(unlisted, memberRows) ? (
+          <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-dense text-anvil-700 dark:text-anvil-200" data-testid="member-unlisted">
+            <span className="min-w-0 flex-1">
+              {unlisted.kind === 'revoke'
+                ? `${who(unlisted.member)}'s removal was sent, but this list doesn't show it yet.`
+                : `${who(unlisted.member)}'s ${ROLE_LABEL[unlisted.kind === 'change' ? unlisted.to : unlisted.role]} access was sent, but this list doesn't show it yet.`}
+            </span>
+            <Button size="sm" disabled={members.loading} onClick={() => void checkList()}>
+              Check again
+            </Button>
+          </div>
+        ) : null}
         {locked ? (
           <div id="members-unlock" className="scroll-mt-20">
             <UnlockMore title={isOwner ? 'Unlock this tab to add or remove members' : "Unlock this tab to see the repo's key epoch"} testId="members-unlock" />
@@ -482,7 +521,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
                   : 'Remove member'
           }
           // The toast says the role granted, not the document type (QW4-033: triage was "Writer added").
-          toast={action === null ? undefined : orgOwned && !org.solo ? namedAction('Access change sent to co-signers') : namedAction(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
+          toast={action === null ? undefined : orgOwned && !org.solo ? namedAction('Access change sent to co-signers') : memberToast(membershipTitle(action.kind, action.kind === 'change' ? action.to : action.role))}
           description={
             orgOwned && org.record
               ? `${action?.kind === 'grant' ? `Gives ${who(action.member)} ${ROLE_LABEL[action.role]} access` : action?.kind === 'change' ? `Changes ${who(action.member)}'s access from ${ROLE_LABEL[action.role]} to ${ROLE_LABEL[action.to]}` : action ? `Removes ${who(action.member)}'s ${ROLE_LABEL[action.role]} access` : ''}${org.solo ? `. ${org.record.label} makes the change now and pays the fee.` : ` ${onceSigned(org.record)}`}`

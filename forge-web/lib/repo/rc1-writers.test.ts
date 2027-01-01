@@ -363,7 +363,8 @@ describe('RC2 member roles: every gated write claims its role (r), proved by the
   it('a role change checks everything before deleting: the role still held, the owner only', async () => {
     present.add('consent')
     present.add('writer') // their writer document, holding role 1 (writer)
-    await expect(changeMemberRole(sdk, auth(ALICE), REPO, BOB, 'triage', 'writer')).rejects.toThrow(/no longer a triage/)
+    await expect(changeMemberRole(sdk, auth(ALICE), REPO, BOB, 'triage', 'maintainer')).rejects.toThrow(/no longer a triage/)
+    await expect(changeMemberRole(sdk, auth(ALICE), REPO, BOB, 'triage', 'writer')).resolves.toBeDefined() // already so: nothing to write
     await expect(changeMemberRole(sdk, auth(BOB), REPO, BOB, 'writer', 'triage')).rejects.toThrow(/owner/)
     await expect(changeMemberRole(sdk, auth(ALICE), { ...REPO, visibility: 'private' }, BOB, 'writer', 'triage')).rejects.toThrow(/private repo can only be given another role/)
     expect(creates).toHaveLength(0)

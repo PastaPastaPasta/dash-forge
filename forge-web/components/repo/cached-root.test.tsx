@@ -20,11 +20,21 @@ vi.mock('@/components/repo/browse-boundary', () => ({
   BrowseBoundary: ({ loading, children }: { loading?: React.ReactNode; children: (reader: unknown, retry: () => void) => React.ReactNode }) =>
     browse.ready ? <>{children({}, () => undefined)}</> : <>{loading ?? <p>spinner</p>}</>,
 }))
+// What the branch's last push holds, and the browse context another page left (`peekBrowseState`).
+const push = vi.hoisted(() => ({ root: null as unknown, asked: 0, browsed: undefined as unknown }))
+vi.mock('@/lib/view/first-root', () => ({
+  loadFirstRoot: async () => {
+    push.asked += 1
+    return push.root
+  },
+}))
+vi.mock('@/hooks/use-sdk', async (orig) => ({ ...(await orig<object>()), useSdk: () => ({ sdk: {}, ready: true, network: 'devnet', status: { phase: 'ready' }, recoveries: 0 }) }))
 vi.mock('@/components/repo/resolved-tip', () => ({
   ResolvedTip: ({ tip, children }: { tip: string; children: (p: { oid: string; type: 'commit' }) => React.ReactNode }) => <>{children({ oid: tip, type: 'commit' })}</>,
 }))
 vi.mock('@/lib/view', async (orig) => ({
   ...(await orig<typeof import('@/lib/view')>()),
+  peekBrowseState: () => push.browsed,
   commitRootTree: async () => {
     if (fresh.fail) throw new Error('Storage stopped answering')
     return { tree: 't'.repeat(40) }
@@ -86,6 +96,9 @@ let root: Root
 let storage: Map<string, string>
 beforeEach(() => {
   browse.ready = false
+  push.root = null
+  push.asked = 0
+  push.browsed = undefined
   fresh.entries = [file('Cargo.toml'), file('NEW.md')]
   fresh.fail = false
   fresh.blob = new Promise(() => undefined)
@@ -103,8 +116,48 @@ afterEach(() => {
 })
 const q = (testId: string): Element | null => host.querySelector(`[data-testid="${testId}"]`)
 const flush = async (): Promise<void> => {
-  for (let i = 0; i < 5; i++) await act(async () => undefined)
+  for (let i = 0; i < 12; i++) await act(async () => undefined)
 }
+
+describe("the last push's list", () => {
+  const pushed = { tip: NEW, commit: {}, entries: [file('PUSHED.md')], reader: {} }
+
+  it('shows while the packs cannot be browsed yet, then gives way to the full page', async () => {
+    push.root = pushed
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} />))
+    expect(host.textContent).toContain('spinner')
+    await flush()
+    expect(q('root-first')?.textContent).toContain('PUSHED.md')
+    expect(q('latest-commit')).not.toBeNull()
+    browse.ready = true
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} />))
+    await flush()
+    expect(q('root-first')).toBeNull()
+    expect(host.textContent).toContain('NEW.md')
+  })
+
+  it('leaves the loading state when the last push does not hold it', async () => {
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} />))
+    await flush()
+    expect(push.asked).toBe(1)
+    expect(q('root-first')).toBeNull()
+    expect(host.textContent).toContain('spinner')
+  })
+
+  it('is not read beside a last-seen list, nor after it, nor once the packs can be browsed', async () => {
+    const p = preview(OLD)
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    await flush()
+    expect(push.asked).toBe(0)
+    browse.ready = true
+    push.browsed = { kind: 'ready' }
+    act(() => root.render(<RepoHomeContent home={home(NEW)} addr={addr} preview={p} />))
+    await flush()
+    act(() => root.render(<RepoHomeContent home={home(OLD)} addr={addr} preview={p} />))
+    await flush()
+    expect(push.asked).toBe(0)
+  })
+})
 
 describe('the last-seen list', () => {
   it('is labelled as not yet re-checked, with none of the fresh page chrome', () => {

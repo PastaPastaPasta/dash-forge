@@ -649,4 +649,41 @@ describe('removing a member', () => {
     expect(revokeMember).toHaveBeenCalled()
     expect(Object.keys(await loadInviteMarks('devnet', 'owner'))).toEqual([`R:${PICKED}`])
   })
+
+  it('never says it is done while the list still shows them, and offers to check again', async () => {
+    memberList.value = [
+      { identity: 'owner', role: 'maintainer' },
+      { identity: PICKED, role: 'writer', createdAt: 1 },
+    ]
+    await render(repoHome('public'))
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0))
+    })
+    await act(async () => (host.querySelector(`[aria-label="Actions for E6XMocA…mPH7Z"]`) as HTMLButtonElement).click())
+    await act(async () => ([...host.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === 'Remove from repo') as HTMLButtonElement).click())
+    vi.useFakeTimers()
+    try {
+      let done = false
+      const seen = new MutationObserver(() => (done ||= [...document.querySelectorAll('[role="dialog"] button')].some((b) => b.textContent === 'Done')))
+      seen.observe(document.body, { childList: true, subtree: true, characterData: true })
+      await act(async () => {
+        ;([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Sign & remove') as HTMLButtonElement).click()
+      })
+      // A step at a time: the dialog paints between steps, so a "Done" it showed for a moment is seen.
+      for (let i = 0; i < 120; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(300)))
+      seen.disconnect()
+      expect(done).toBe(false)
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      const notice = (): Element | null => host.querySelector('[data-testid="member-unlisted"]')
+      expect(notice()?.textContent).toContain("this list doesn't show it yet")
+      memberList.value = [{ identity: 'owner', role: 'maintainer' }]
+      await act(async () => {
+        ;(notice()?.querySelector('button') as HTMLButtonElement).click()
+        await vi.advanceTimersByTimeAsync(1_000)
+      })
+      expect(notice()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

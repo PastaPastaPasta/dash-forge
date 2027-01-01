@@ -60,6 +60,19 @@ describe('RefSwitcher', () => {
     expect(trigger.textContent).toBe('main')
   })
 
+  it('says the other refs could not be read, and reads them again when asked', async () => {
+    const onRetry = vi.fn()
+    const part = { ...home, branches: [MAIN], tags: [], refsPartial: true, refsPending: true } as unknown as RepoHome
+    const show = (h: RepoHome): Promise<void> => act(async () => root.render(<RefSwitcher home={h} addr={{ owner: 'alice', name: 'proj' } as never} current={current} onRetry={onRetry} />))
+    await show(part)
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')?.click())
+    expect(host.textContent).toContain('Loading the other branches and tags…')
+    await show({ ...part, refsFailed: true })
+    expect(host.textContent).toContain("Couldn't load the other branches and tags.")
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again')?.click())
+    expect(onRetry).toHaveBeenCalledTimes(1)
+  })
+
   it('links to every branch and every tag from its footer', async () => {
     await open()
     const links = [...host.querySelectorAll<HTMLAnchorElement>('[data-testid="ref-switcher-footer"] a')]
