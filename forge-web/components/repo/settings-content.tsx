@@ -308,14 +308,15 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
     }, 8)
     setUnlisted(confirmed === true ? null : done)
     sentOnly.current = confirmed !== true
-    // The notice under the list says what is left: the dialog closes without its "Done".
-    if (confirmed !== true) setAction(null)
     // A maintainer again, and it reads back: this tab grants them the owner's storage again.
     if (confirmed === true && makesMaintainer(done)) share.afterAdd(done.member)
     // Once the removal reads back: the owner's storage moves to a new epoch without them.
     if (done.role === 'maintainer' && (done.kind === 'revoke' || (done.kind === 'change' && done.to !== 'maintainer'))) {
       setRotate(await share.afterRemoval(done.member).catch(() => false))
     }
+    // The notice under the list says what is left: the dialog closes without its "Done". Last, as a
+    // dialog opened before this run ends would take its outcome.
+    if (confirmed !== true) setAction(null)
     members.reload()
   }
   const maintainer = viewerRole === 'maintainer'

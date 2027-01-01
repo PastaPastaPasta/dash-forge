@@ -108,7 +108,7 @@ describe('changing a role past a node behind', () => {
   it('leaves alone a role set in another tab meanwhile', async () => {
     chain.behind = [[writer], [], [writer]]
     chain.rows['writer'] = [{ $id: 'theirs', role: 3 }]
-    expect(await settle(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'triage'))).toBeInstanceOf(Error)
+    expect(await settle(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'triage'))).toMatchObject({ message: expect.stringMatching(/^they are no longer a writer here/) })
     expect(chain.wrote).not.toContain('delete')
   })
 

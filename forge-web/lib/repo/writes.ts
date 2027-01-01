@@ -1997,17 +1997,22 @@ export async function changeMemberRole(
   if (!keyChangeLeft) {
     await removing?.()
     await revokeMembership(sdk, auth, repo, memberId, from, current?.id)
+    let replaced = false
     try {
       // A node a block behind may still list the deleted document: wait until it is gone before the
       // add, which would otherwise read it as a membership they already hold.
       if (memberDocOf(from) === memberDocOf(to)) {
         await retryWhileMissing(async () => {
           const held = await findMembership(sdk, repo, to, memberId)
+          replaced = held !== null && held.id !== current?.id && held.role !== to
           return held === null || held.id !== current?.id ? true : null
         }, CONSENT_LAG_RETRIES + 2)
+        if (replaced) throw new Error(`they are no longer a ${from} here (their role changed meanwhile); reload the members and try again`)
       }
       granted = await grantMembershipDoc(sdk, auth, repo, memberId, to, intent)
     } catch (e) {
+      // Another tab set this role: they are still a member, and keep what they hold.
+      if (replaced) throw e
       const reason = keyed?.flows.reasonOf(e) ?? (e instanceof Error ? e.message : String(e))
       // They are no member now, yet hold its current key.
       // It is rotated away from them at once; never left with them silently.
