@@ -1777,12 +1777,30 @@ export async function grantMembershipDoc(
         data: plan.data,
         ...(intent ? { intent } : {}),
       }),
-    async () => (await findMembership(sdk, repo, role, memberId))?.id ?? null,
+    () => standingMembership(sdk, repo, memberId, role),
   )
   invalidateMembers(repo, auth.network)
   // Membership decides which rows a private repo shows (a stranger's ciphertext is hidden).
   invalidateRepoFeed(repo)
   return result
+}
+
+/**
+ * The membership that refused an add as a duplicate, once the list shows it with `role`: an earlier
+ * try of this same add. Any other role there is not what was asked for, and a list that shows none
+ * says nothing yet, so neither is an add that worked.
+ */
+async function standingMembership(sdk: EvoSDK, repo: RepoRef, memberId: string, role: Role): Promise<string> {
+  let seen: Awaited<ReturnType<typeof findMembership>> = null
+  const standing = await retryWhileMissing(async () => {
+    const held = await findMembership(sdk, repo, role, memberId)
+    seen = held ?? seen
+    return held?.role === role ? held : null
+  }, CONSENT_LAG_RETRIES + 2)
+  if (standing !== null) return standing.id
+  const other = seen as Awaited<ReturnType<typeof findMembership>>
+  if (other !== null) throw new MemberRoleTakenError(memberId, other.role)
+  throw new UnconfirmedWriteError('', `Their ${role} role isn't visible on Platform yet. Wait a minute, then reload the members to check.`)
 }
 
 /**
@@ -1882,7 +1900,7 @@ export async function revokeMember(
   refuseOwnerRow(repo, memberId, role)
   await refuseMemberChangeWithEnvironments(sdk, repo, environmentsPlanned)
   const keyed = await membersKeyContext(sdk, auth, repo, ops, environmentsPlanned)
-  if (keyed === null) return revokeMembershipDoc(sdk, auth, repo, memberId, role)
+  if (keyed === null) return revokeMembership(sdk, auth, repo, memberId, role)
   await keyed.flows.removePrivateMember(keyed.c, memberId, role, intent ?? `members:remove:${memberId}:${role}`)
   return { deleted: true, actualCredits: null }
 }
@@ -1934,6 +1952,8 @@ export async function changeMemberRole(
   if ((await findConsent(sdk, repo, memberId)) === null) throw new ConsentMissingError(memberId)
   // The document being replaced must still hold `from` (another tab may have changed it already).
   const current = await findMembership(sdk, repo, from, memberId)
+  // An earlier try of this change landed: they have the new role.
+  if (keyed === null && current !== null && current.role === to) return alreadyThere(current.id)
   // One whose old role is gone while the new one stands is a change that stopped before its last
   // step: it goes on to it. So does one to a role without the key, for its key change.
   const keyChangeLeft = keyed !== null && holdsMembersKey(from) && !holdsMembersKey(to) && current?.role === to
@@ -1955,7 +1975,7 @@ export async function changeMemberRole(
       // The new maintainer document through the key-aware add (its anchor checks), then the old
       // writer document goes: they stay a maintainer, so the key does not change.
       const added = await keyed.flows.addPrivateMember(keyed.c, memberId, to, `${base}:add`)
-      await revokeMembershipDoc(sdk, auth, repo, memberId, from)
+      await revokeMembership(sdk, auth, repo, memberId, from)
       return keyedResult(added.shared)
     }
     // The new role first, so they never stop being a member; then, once the member list shows
@@ -1976,7 +1996,7 @@ export async function changeMemberRole(
   let granted: WriteResult = keyedResult()
   if (!keyChangeLeft) {
     await removing?.()
-    await revokeMembershipDoc(sdk, auth, repo, memberId, from)
+    await revokeMembership(sdk, auth, repo, memberId, from)
     try {
       // A node a block behind may still list the deleted document: wait until it is gone before the
       // add, which would otherwise read it as a membership they already hold.
@@ -1996,8 +2016,11 @@ export async function changeMemberRole(
         const rotated = await keyed.flows
           .rotateRepoKey(keyed.c, [memberId], `${intent ?? `members:role:${memberId}`}:rotate-after-failed-add`)
           .then(() => `${key} was changed so they cannot read what is posted next`)
-          .catch((r: unknown) => `they may still hold ${key}: its change wasn't confirmed (${keyed.flows.reasonOf(r)}). ${keyed.flows.rotateByHand(repo)}`)
+          .catch((r: unknown) => `they may still hold ${key}: its change isn't confirmed (${keyed.flows.reasonOf(r)}). ${keyed.flows.rotateByHand(repo)}`)
         throw new keyed.flows.PrivateMembersError(`their ${from} role was removed, but adding them as ${to} failed (${reason}); ${rotated}. Add them again as ${to} below; they don't need a new invite`)
+      }
+      if (e instanceof UnconfirmedWriteError) {
+        throw new Error(`their ${from} role was removed, but their new one (${to}) isn't confirmed yet. Reload the members in a minute. If they aren't listed, add them again as ${to}; they don't need a new invite`)
       }
       throw new Error(`their ${from} role was removed, but adding them as ${to} failed (${reason}); add them again as ${to} below, they don't need a new invite`)
     }
@@ -2018,7 +2041,7 @@ export async function changeMemberRole(
         if (e instanceof keyed.flows.PrivateMembersError && e.outcome === 'lost') {
           throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but ${e.message}`, e.code, e.outcome)
         }
-        throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but the change of the key they held wasn't confirmed (${keyed.flows.reasonOf(e)}), so they may still read what is written next. ${keyed.flows.rotateByHand(repo)}.`)
+        throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but the change of the key they held isn't confirmed (${keyed.flows.reasonOf(e)}), so they may still read what is written next. ${keyed.flows.rotateByHand(repo)}.`)
       })
     }
     if (!held && holdsNow && !(await keyed.flows.shareKeyWith(keyed.c, memberId, to, `${base}:share`))) return { ...granted, keyShared: false }
@@ -2053,6 +2076,30 @@ export async function revokeMembershipDoc(
   // Membership decides which rows a private repo shows (a stranger's ciphertext is hidden).
   invalidateRepoFeed(repo)
   return result
+}
+
+/** Extra reads (1.5 s apart) before a membership one node does not list counts as gone. */
+const GONE_CHECKS = 3
+/** Deletes tried when nodes disagree on whether there is anything to delete. */
+const REVOKE_TRIES = 3
+
+/**
+ * {@link revokeMembershipDoc}, never done on one node's word: a node behind answers that there is no
+ * such membership (it may have been added a moment ago) and nothing is sent. The list then has to say
+ * so several times in a row; while any read still shows the role, the delete is tried again.
+ */
+async function revokeMembership(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, memberId: string, role: Role): Promise<DeleteResult> {
+  for (let i = 0; i < REVOKE_TRIES; i++) {
+    const result = await revokeMembershipDoc(sdk, auth, repo, memberId, role)
+    if (result.actualCredits !== 0) return result
+    const listed = await retryWhileMissing(async () => {
+      const held = await findMembership(sdk, repo, role, memberId)
+      return held?.role === role ? held : null
+    }, GONE_CHECKS)
+    invalidateMembers(repo, auth.network)
+    if (listed === null) return result
+  }
+  throw new UnconfirmedWriteError('', `They still have the ${role} role: Platform's nodes don't agree yet. Try again in a minute.`)
 }
 
 // ---------------------------------------------------------------------------
