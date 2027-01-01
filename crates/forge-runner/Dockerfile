@@ -11,7 +11,7 @@
 # docs/guides/self-host-runner.md §Security.
 # Base images are pinned by digest; bump them deliberately (same pins as forge-relay's Dockerfile).
 
-FROM rust:1.100-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d AS builder
+FROM rust:1.101-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS builder
 ARG PROTOC_VERSION=28.3
 RUN apt-get update \
  && apt-get install -y --no-install-recommends unzip cmake clang \
