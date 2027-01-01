@@ -10,7 +10,7 @@ import { newIntent, type CostPreview } from '@/lib/sdk'
 import { spendAction } from '@/lib/spend-toast'
 import { redactSecrets } from '@/lib/redact'
 import { copyableProfiles, needsPin, pinPacks, readPinStatus, repoPacks, type CopyRow, type CopySummary } from '@/lib/storage/pin-copies'
-import { readBrowseManifests } from '@/lib/repo/packs'
+import { heldManifests, readBrowseManifests } from '@/lib/repo/packs'
 import { readAboutTotals, readPackBytes, readPrivateReleaseList } from '@/lib/view/repo-facts'
 import { pageReadsDone } from '@/lib/page-reads'
 import { useAsync } from './use-async'
@@ -25,8 +25,9 @@ const AFTER_PAGE_MS = 20_000
  * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
  * when every pack is kept on Platform, which stores it permanently.
  *
- * One proved sum says so for a repo with no git pack on Platform. Any other reads its pack list, as
- * a pack stored elsewhere may have a copy on Platform too. Both wait for what the page shows.
+ * A short pack list came with the page. For a longer one, one proved sum says so for a repo with no
+ * git pack on Platform; any other reads its pack list, as a pack stored elsewhere may have a copy on
+ * Platform too. All wait for what the page shows.
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
@@ -34,6 +35,8 @@ export function usePinnable(repo: RepoRef): boolean | null {
     async (signal) => {
       await pageReadsDone({ maxMs: AFTER_PAGE_MS, signal })
       if (signal.aborted) return null
+      const held = await heldManifests(sdk!, repo, network)
+      if (held !== null) return needsPin(repoPacks(held))
       const bytes = await readPackBytes(sdk!, repo, network)
       if (bytes.external > 0 && bytes.platform === 0) return true
       return needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network })))
