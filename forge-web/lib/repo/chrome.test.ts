@@ -24,7 +24,7 @@ import { chromeFallbacks, readRepoChrome, readRepoChromeById, readRepoChromeByLa
 import { baseRefReaders } from './issues'
 import { invalidateMembers, readMembershipsCached } from './members'
 import { noteTargetCreated } from './social'
-import { readBrowseManifests } from './packs'
+import { readBrowseManifests, readNewestManifests } from './packs'
 import { loadBrowseContextCached, peekBrowseState, resetBrowseCache, type BrowseState } from '../view/browse-source'
 import { repoKey } from './contract'
 import { readTargetCounts } from './social'
@@ -133,6 +133,7 @@ function fakeSdk(
     // `keyset: false`: a node that ignores a `refNameHash` order (answers in `$createdAt` order).
     const order = keyset && keyed ? byHash : byTime
     let rows = filter(rowsOf(q.dataContractId, q.documentTypeName), q.where).sort(order)
+    if (q.orderBy?.[0]?.[0] === '$createdAt' && q.orderBy[0][1] === 'desc') rows.reverse()
     if (q.startAfter !== undefined) rows = rows.slice(rows.findIndex((d) => d['$id'] === q.startAfter) + 1)
     rows = rows.slice(0, Math.min(q.limit ?? 100, 100))
     return keyed && rangeAnswer !== undefined ? rangeAnswer(q, rows) : rows
@@ -349,6 +350,22 @@ describe('repo chrome store: the pack list and base refs come from the same read
     expect(manifests).toHaveLength(1)
     expect(manifests[0]?.ownerRole).toBe('maintainer')
     expect(calls).toEqual([])
+  })
+
+  it('the newest packs cost no request when the page read held them all, and one when it did not', async () => {
+    const pack = (n: number): Doc => doc({ $ownerId: OWNER, repoId: REPO, kind: 0, packHash: hexToBase64(n.toString(16).padStart(64, '0')), sizeBytes: 10, objectCount: 3, chunkCount: 1, storage: 0 })
+    for (const [count, requests] of [[30, 0], [150, 1]] as const) {
+      resetRepoTimelines()
+      const store = fixture(0)
+      const packs = Array.from({ length: count }, (_, i) => pack(i + 1))
+      store['CORE']!['packManifest'] = packs
+      const { sdk, calls } = fakeSdk(store)
+      await loadRepoHome(sdk, { network: 'devnet', owner: OWNER, name: 'demo' })
+      const before = calls.length
+      const newest = await readNewestManifests(sdk, REF, 12, 'devnet')
+      expect(newest.map((m) => m.documentId)).toEqual(packs.slice(-12).reverse().map((d) => d['$id']))
+      expect(calls.length - before).toBe(requests)
+    }
   })
 
   it('the browse prefetch the home starts on resolve joins the timelines still being read', async () => {

@@ -297,13 +297,17 @@ export async function readPackCopies(
 /**
  * The newest `limit` manifests of a repo, of any kind, newest first, each with its uploader's role
  * ({@link readRepoPackManifests}): enough for what the last push stored, never a pack list
- * (`packRef` counts every pack, {@link readPackManifests}).
+ * (`packRef` counts every pack, {@link readPackManifests}). Costs no read when the page's first one
+ * holds every record.
  */
-export async function readNewestManifests(sdk: EvoSDK, repo: RepoRef, limit: number): Promise<PackManifest[]> {
-  const [{ documents }, oracle] = await Promise.all([
-    queryDocumentsWithProof(sdk, repoSource(repo).repoQuery(DOC.packManifest, { orderBy: [['$createdAt', 'desc']], limit })),
-    readRoleOracle(sdk, repo),
-  ])
+export async function readNewestManifests(sdk: EvoSDK, repo: RepoRef, limit: number, network: Network = DEFAULT_NETWORK): Promise<PackManifest[]> {
+  const newest = async (): Promise<readonly PlainDocument[]> => {
+    // The page's own read, even one that took a slow phone a while: a list missing the newest push only costs the shortcut.
+    const held = await repoChromeTimelines(sdk, repo, { network, maxAgeMs: 20_000 })
+    if (held?.packsWhole === true) return (await held.packs()).slice(-limit).reverse()
+    return (await queryDocumentsWithProof(sdk, repoSource(repo).repoQuery(DOC.packManifest, { orderBy: [['$createdAt', 'desc']], limit }))).documents
+  }
+  const [documents, oracle] = await Promise.all([newest(), readRoleOracle(sdk, repo, network)])
   return documents.map((d) => {
     const m = toManifest(d)
     return { ...m, ownerRole: oracle.currentRole(m.uploader) }

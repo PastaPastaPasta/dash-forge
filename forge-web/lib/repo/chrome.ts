@@ -146,6 +146,8 @@ export interface ChromeTimelines {
   readonly whole: boolean
   /** Both ref-update timelines came back whole: {@link refs} costs no request. */
   readonly refsWhole: boolean
+  /** The pack records came back whole: {@link packs} costs no request. */
+  readonly packsWhole: boolean
   /**
    * Every row of each timeline (complete), a long one read on (the ref updates as key ranges,
    * QW-087). Started on the first call, then shared.
@@ -273,6 +275,7 @@ function chromeTimelines(sdk: EvoSDK, repo: RepoRef, known: RepoTimelines | unde
   return {
     whole: TIMELINE_TYPES.every(isWhole),
     refsWhole,
+    packsWhole: isWhole(DOC.packManifest),
     all,
     packs: async () => {
       if (isWhole(DOC.packManifest)) return held(DOC.packManifest)
