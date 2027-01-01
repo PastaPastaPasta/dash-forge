@@ -3,10 +3,11 @@ import { defineWorkspace } from 'vitest/config'
 
 const here = (p: string): string => fileURLToPath(new URL(p, import.meta.url))
 const noble = { find: /^@noble\/hashes\/(.*)$/, replacement: here('node_modules/@noble/hashes/$1') }
+const whole = { find: /^\.\.\/sdk\/whole-sdk$/, replacement: here('cross-sdk/whole-sdk.ts') }
 
 const sdk = (pkg: string) => ({ find: /^@dashevo\/evo-sdk$/, replacement: here(`node_modules/${pkg}/dist/evo-sdk.module.js`) })
 
-const resolveWith = (pkg: string) => ({ alias: [sdk(pkg), noble] })
+const resolveWith = (pkg: string) => ({ alias: [sdk(pkg), noble, whole] })
 
 const builtWith = (name: string, pkg: string) => ({
   resolve: resolveWith(pkg),
