@@ -2014,6 +2014,10 @@ export async function changeMemberRole(
       await keyed.flows.rotateRepoKey(keyed.c, [memberId], `${base}:rotate`, (s) => {
         if (s.kind === 'postKeys' && s.sent.sent.includes(memberId)) sent = true
       }, [{ identity: memberId, role: from }]).catch((e: unknown) => {
+        // another maintainer's key won, and says what came of it
+        if (e instanceof keyed.flows.PrivateMembersError && e.outcome === 'lost') {
+          throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but ${e.message}`, e.code, e.outcome)
+        }
         throw new keyed.flows.PrivateMembersError(`their role was changed to ${to}, but the change of the key they held wasn't confirmed (${keyed.flows.reasonOf(e)}), so they may still read what is written next. ${keyed.flows.rotateByHand(repo)}.`)
       })
     }

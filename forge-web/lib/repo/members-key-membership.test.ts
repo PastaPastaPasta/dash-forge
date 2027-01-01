@@ -70,7 +70,11 @@ vi.mock('./private-members', () => ({
     return 1
   }),
   givePostKey: vi.fn(async () => null),
-  PrivateMembersError: class PrivateMembersError extends Error {},
+  PrivateMembersError: class PrivateMembersError extends Error {
+    constructor(m: string, readonly code?: string, readonly outcome?: string) {
+      super(m)
+    }
+  },
   reasonOf: (e: unknown) => (e as Error).message.replace(/\.$/, ''),
   rotateByHand: () => 'HOW TO ROTATE',
 }))
@@ -310,6 +314,16 @@ describe('a failed role change on a repo with members-only content', () => {
     memberships = writer
     await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i10', ops)).rejects.toThrow(
       "their role was changed to bot, but the change of the key they held wasn't confirmed (network: request failed), so they may still read what is written next. HOW TO ROTATE.",
+    )
+  })
+
+  it("a change to a bot says so when another maintainer's key won", async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = { consent: [{ $id: 'k', $ownerId: BOB }], writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }] }
+    const flow = await import('./private-members')
+    vi.mocked(flow.rotateRepoKey).mockRejectedValueOnce(new flow.PrivateMembersError('another maintainer rotated to epoch 2 first.', 'E310', 'lost'))
+    await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i15', ops)).rejects.toThrow(
+      /^their role was changed to bot, but another maintainer rotated to epoch 2 first\.$/,
     )
   })
 

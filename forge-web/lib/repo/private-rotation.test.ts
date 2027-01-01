@@ -1316,6 +1316,72 @@ describe('a removal succeeds only once the key has changed', () => {
     expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
   })
 
+  it("a bot's unconfirmed removal says nothing about the key, which it never held", async () => {
+    const BOT = id(0x2b)
+    members.push({ identity: b58(BOT), role: 'bot', createdAt: 7 })
+    revokeUnconfirmed = true
+    onRevoked = () => (membersFail = 1000)
+    const err = await removePrivateMember(ctx, b58(BOT), 'bot', 'rm-bot').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnconfirmedWriteError)
+    expect((err as Error).message).toBe("The removal isn't confirmed (not yet visible on Platform). Check again from here to finish it.")
+  })
+
+  it('a maintainer who becomes a bot is not called removed, and may still read', async () => {
+    await bobMadeTheKey()
+    members.push({ identity: b58(BOB), role: 'bot', createdAt: 6 })
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'maker-to-bot', failAfterDelete(100)).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key change wasn't confirmed .*so they may still read/)
+  })
+
+  it("another maintainer's key that won is reported, once it stands without the removed member", async () => {
+    await bobMadeTheKey()
+    setRole(DAVE, 'maintainer')
+    const k2raw = new Uint8Array(32).fill(0x72)
+    const theirs = [DAVE, ALICE, CAROL].map((m) => wrap(DAVE, m, 2, k2raw))
+    await anchor(DAVE, await EpochKeys.import(REPO, 2, k2raw), { defaultBranch: 'main', prevEpoch: 1, prevEpochKey: new Uint8Array(k1raw) })
+    theirs.push(String((chain['config'] ?? []).at(-1)?.['$id']))
+    for (const d of theirs) hidden.add(d)
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      // seen only once the removal's own anchor has landed after it
+      if (s.kind === 'waiting' && 'what' in s && s.what.startsWith('the anchor of epoch')) for (const d of theirs) hidden.delete(d)
+    }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ outcome: 'lost' })
+    expect((err as Error).message).toMatch(/^another maintainer rotated to epoch 2 first/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(2)
+    expect(wrapsTo(BOB, 2)).toBe(0)
+  })
+
+  it('a second try that landed is reported as a changed key, whatever fails after it', async () => {
+    await bobMadeTheKey()
+    let anchors = 0
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      failAfterDelete(1)(s)
+      // the last anchor it waits for: every list read after it fails for a while
+      if (s.kind === 'waiting' && 'what' in s && s.what === 'the anchor of epoch 3') {
+        anchors += 1
+        membersFail = 1
+      }
+    }).catch((e: unknown) => e)
+    expect(anchors).toBe(1)
+    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(3)
+  })
+
+  it('a failed last check says the key was rotated', async () => {
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', (s) => {
+      if (s.kind === 'anchored') membersFail = 1000
+    }).catch((e: unknown) => e)
+    membersFail = 0
+    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish \(network: member list read failed\)/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(1)
+  })
+
+  it('a role that leaves the key as it is never counts as done on a list that cannot be read', async () => {
+    members.push({ identity: b58(BOB), role: 'maintainer', createdAt: 6 })
+    onRevoked = () => (membersFail = 1000)
+    await expect(removePrivateMember(ctx, b58(BOB), 'writer', 'drop-writer')).rejects.toThrow()
+  })
+
   it('sends to Repair when it would rotate', async () => {
     const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', failAfterDelete(100)).catch((e: unknown) => e)
     expect((err as Error).message).toMatch(/not rotated yet .*Open Repair on the repo page to finish/)
