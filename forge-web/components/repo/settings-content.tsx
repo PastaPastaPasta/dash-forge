@@ -15,7 +15,7 @@ import { useOrgRequester } from '@/components/org/use-org-requester'
 import { onceSigned, requestSigners } from '@/lib/org/requests'
 import { useOwnerName } from '@/components/org/owner-name'
 import { changeRoleRequest, grantRequest, revokeRequest } from '@/lib/org/actions'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { repoHref, useParam } from '@/hooks/use-query-param'
 import { ADD_SELF_PARAM, defaultAddRole } from '@/lib/org/repo-access'
 import { Fingerprint } from 'lucide-react'
@@ -229,9 +229,9 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       orgCost(a),
     )
   }
-  /** The last change was sent, but the member list does not show it. */
-  const sentOnly = useRef(false)
-  const memberToast = (title: string): SpendActionLabels => ({ running: title, done: () => (sentOnly.current ? 'Change sent, not listed yet' : title) })
+  /** How this action ended: `sentOnly` when it was sent but the member list does not show it. Its own, as its toast may outlast it. */
+  const outcome = useMemo(() => ({ of: action, sentOnly: false }), [action])
+  const memberToast = (title: string): SpendActionLabels => ({ running: title, done: () => (outcome.sentOnly ? 'Change sent, not listed yet' : title) })
   /** Read the member list again for the change it did not show. */
   const checkList = async (): Promise<void> => {
     if (!sdk || unlisted === null) return
@@ -254,7 +254,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       throw e
     }
     setUnlisted(null)
-    sentOnly.current = false
+    outcome.sentOnly = false
     try {
       await envFlow.run(async () => {
         if (action.kind === 'change') {
@@ -307,7 +307,7 @@ function RepoSettings({ home, repo, reload }: { home: RepoHome; repo: RepoRef; r
       return listShows(done, await readMembershipsCached(sdk, repo, network)) ? true : null
     }, 8)
     setUnlisted(confirmed === true ? null : done)
-    sentOnly.current = confirmed !== true
+    outcome.sentOnly = confirmed !== true
     // A maintainer again, and it reads back: this tab grants them the owner's storage again.
     if (confirmed === true && makesMaintainer(done)) share.afterAdd(done.member)
     // Once the removal reads back: the owner's storage moves to a new epoch without them.

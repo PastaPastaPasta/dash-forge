@@ -2004,8 +2004,10 @@ export async function changeMemberRole(
       if (memberDocOf(from) === memberDocOf(to)) {
         await retryWhileMissing(async () => {
           const held = await findMembership(sdk, repo, to, memberId)
-          replaced = held !== null && held.id !== current?.id && held.role !== to
-          return held === null || held.id !== current?.id ? true : null
+          // The old role under another id is one the removal above took, on a node behind.
+          if (held !== null && (held.id === current?.id || held.role === from)) return null
+          replaced = held !== null && held.role !== to
+          return true
         }, CONSENT_LAG_RETRIES + 2)
         if (replaced) throw new Error(`they are no longer a ${from} here (their role changed meanwhile); reload the members and try again`)
       }

@@ -112,6 +112,14 @@ describe('changing a role past a node behind', () => {
     expect(chain.wrote).not.toContain('delete')
   })
 
+  it('goes on after taking a same-role membership another tab set, still listed by a node behind', async () => {
+    const theirs: Row = { $id: 'theirs', role: 1 }
+    chain.behind = [[writer], [], [theirs], [theirs], [theirs]]
+    chain.rows['writer'] = [theirs]
+    expect(await settle(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'triage'))).toMatchObject({ documentId: 'new' })
+    expect(chain.wrote).toEqual(['delete', 'add 2'])
+  })
+
   it('a repeat of a change that landed is done, with nothing signed', async () => {
     chain.rows['writer'] = [triage]
     expect(await settle(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'triage'))).toMatchObject({ documentId: 'old', actualCredits: 0 })

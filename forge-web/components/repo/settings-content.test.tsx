@@ -668,8 +668,9 @@ describe('removing a member', () => {
       seen.observe(document.body, { childList: true, subtree: true, characterData: true })
       await act(async () => {
         ;([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === 'Sign & remove') as HTMLButtonElement).click()
-        await vi.advanceTimersByTimeAsync(60_000)
       })
+      // A step at a time: the dialog paints between steps, so a "Done" it showed for a moment is seen.
+      for (let i = 0; i < 120; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(300)))
       seen.disconnect()
       expect(done).toBe(false)
       expect(document.querySelector('[role="dialog"]')).toBeNull()
