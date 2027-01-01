@@ -439,7 +439,7 @@ describe('the member list still changing is reported for what was already writte
     const err = await removePrivateMember(ctx, b58(BOB), 'writer', 'rm-bob').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
     expect((err as Error).message).toBe(
-      "the member was removed, but the key wasn't rotated because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.",
+      "the member was removed, but the key hasn't changed yet: Platform is still updating the member list. In a minute, open Repair on the repo page to finish.",
     )
     expect(members.some((m) => m.identity === b58(BOB))).toBe(false)
   })
@@ -1133,7 +1133,7 @@ describe('a removal succeeds only once the key has changed', () => {
     await bobMadeTheKey()
     const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', failAfterDelete(100)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
-    expect((err as Error).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair on the repo page to finish/)
+    expect((err as Error).message).toMatch(/^the member was removed, but the key hasn't changed yet .*Open Repair on the repo page to finish/)
     const s = await aliceSession()
     expect(s.resolution.currentEpoch).toBe(1)
     // nothing is written under the key they hold, and Repair changes it
@@ -1153,7 +1153,7 @@ describe('a removal succeeds only once the key has changed', () => {
       if (s.kind === 'deleted') membersFail = 1000
     }).catch((e: unknown) => e)
     membersFail = 0
-    expect((err as Error).message).toMatch(/was removed, but the key change wasn't confirmed .*they may still read/)
+    expect((err as Error).message).toMatch(/was removed, but the key change isn't confirmed .*they may still read/)
     expect((err as Error).message).toContain(`dg repo keys rotate ${b58(ALICE)}/secret ${dgNetworkFlags()}`)
   })
 
@@ -1175,7 +1175,7 @@ describe('a removal succeeds only once the key has changed', () => {
       await bobMadeTheKey()
       failText = text
       const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', `rm-${seq}`, failAfterDelete(100)).catch((e: unknown) => e)
-      expect(writeFailure(err).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair/)
+      expect(writeFailure(err).message).toMatch(/^the member was removed, but the key hasn't changed yet .*Open Repair/)
       failNext['config'] = 0
       for (const k of Object.keys(chain)) chain[k] = (chain[k] ?? []).filter((d) => d['epoch'] === 0)
       signed.clear()
@@ -1296,7 +1296,7 @@ describe('a removal succeeds only once the key has changed', () => {
 
     onRevoked = () => (membersFail = 1000)
     const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol').catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/isn't confirmed .*the key hasn't changed yet\. Check again from here to finish both/)
+    expect((err as Error).message).toMatch(/isn't confirmed yet .*the key hasn't changed\. Check again here to finish both/)
     // the dialog checks an unconfirmed write again by itself
     expect(err).toBeInstanceOf(UnconfirmedWriteError)
     expect((err as Error).message).toContain(`dg repo keys rotate ${b58(ALICE)}/secret ${dgNetworkFlags()}`)
@@ -1342,7 +1342,7 @@ describe('a removal succeeds only once the key has changed', () => {
     await bobMadeTheKey()
     members.push({ identity: b58(BOB), role: 'writer', createdAt: 6 })
     const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'demote-maker', failAfterDelete(100)).catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key change wasn't confirmed \(network: request failed\)\. Before/)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key change isn't confirmed \(network: request failed\)\. Before/)
     expect((err as Error).message).not.toMatch(/member was removed|may still read/)
   })
 
@@ -1376,14 +1376,14 @@ describe('a removal succeeds only once the key has changed', () => {
     onRevoked = () => (membersFail = 1000)
     const err = await removePrivateMember(ctx, b58(BOT), 'bot', 'rm-bot').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(UnconfirmedWriteError)
-    expect((err as Error).message).toBe("The removal isn't confirmed (not yet visible on Platform). Check again from here to finish it.")
+    expect((err as Error).message).toBe("The removal isn't confirmed yet (it isn't visible on Platform). Check again here to finish it.")
   })
 
   it('a maintainer who becomes a bot is not called removed', async () => {
     await bobMadeTheKey()
     members.push({ identity: b58(BOB), role: 'bot', createdAt: 6 })
     const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'maker-to-bot', failAfterDelete(100)).catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key was not rotated yet .*Open Repair/)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key hasn't changed yet .*Open Repair/)
   })
 
   it("another maintainer's key that won is reported, once it stands without the removed member", async () => {
@@ -1416,7 +1416,7 @@ describe('a removal succeeds only once the key has changed', () => {
       }
     }).catch((e: unknown) => e)
     expect(anchors).toBe(1)
-    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish/)
+    expect((err as Error).message).toMatch(/^the member was removed and the key was changed, but the last check didn't finish/)
     expect((await aliceSession()).resolution.writeEpoch).toBe(3)
   })
 
@@ -1425,7 +1425,7 @@ describe('a removal succeeds only once the key has changed', () => {
       if (s.kind === 'anchored') membersFail = 1000
     }).catch((e: unknown) => e)
     membersFail = 0
-    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish \(network: member list read failed\)/)
+    expect((err as Error).message).toMatch(/^the member was removed and the key was changed, but the last check didn't finish \(network: member list read failed\)/)
     expect((await aliceSession()).resolution.writeEpoch).toBe(1)
   })
 
@@ -1437,7 +1437,7 @@ describe('a removal succeeds only once the key has changed', () => {
 
   it('sends to Repair when it would rotate', async () => {
     const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', failAfterDelete(100)).catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/not rotated yet .*Open Repair on the repo page to finish/)
+    expect((err as Error).message).toMatch(/hasn't changed yet .*Open Repair on the repo page to finish/)
     expect(planRepair(await aliceSession(), b58(ALICE), FORGE)?.rotate).toEqual([b58(CAROL)])
   })
 })

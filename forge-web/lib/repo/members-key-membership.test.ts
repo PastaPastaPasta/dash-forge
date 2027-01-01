@@ -309,11 +309,11 @@ describe('a failed role change on a repo with members-only content', () => {
       throw new Error('node dropped the write')
     })
     await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'reader', 'i9', ops)).rejects.toThrow(
-      "they may still hold the members-only key: its change wasn't confirmed (network: request failed). HOW TO ROTATE. Add them again",
+      "they may still hold the members-only key: its change isn't confirmed (network: request failed). HOW TO ROTATE. Add them again",
     )
     memberships = writer
     await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i10', ops)).rejects.toThrow(
-      "their role was changed to bot, but the change of the key they held wasn't confirmed (network: request failed), so they may still read what is written next. HOW TO ROTATE.",
+      "their role was changed to bot, but the change of the key they held isn't confirmed (network: request failed), so they may still read what is written next. HOW TO ROTATE.",
     )
   })
 
