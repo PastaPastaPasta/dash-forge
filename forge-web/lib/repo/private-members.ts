@@ -75,7 +75,6 @@ import {
 } from './private-session'
 import { contractOf, repoSource } from './source'
 import {
-  ALREADY_GONE,
   CONSENT_LAG_RETRIES,
   ConsentMissingError,
   assertNoPlaintext,
@@ -1356,7 +1355,8 @@ const DOCUMENT_NOT_FOUND_CODE = 40101
  */
 async function deleteMembership(c: PrivateWriteContext, memberId: string, role: Role, keyed: boolean, stays: boolean): Promise<void> {
   try {
-    if ((await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)) === ALREADY_GONE) throw new UnconfirmedWriteError('')
+    const { actualCredits } = await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)
+    if (actualCredits === 0) throw new UnconfirmedWriteError('')
   } catch (e) {
     const sent = e instanceof UnconfirmedWriteError || (e instanceof ConsensusRefusal && e.code === DOCUMENT_NOT_FOUND_CODE)
     for (let i = 0; i < POLL_ATTEMPTS; i++) {

@@ -1699,7 +1699,7 @@ async function precheckRules(sdk: EvoSDK, contractId: string, documentType: stri
 export interface DeleteResult {
   /** True once the document is gone (proven, or cleanly no longer found). */
   readonly deleted: boolean
-  /** Measured after the lock; reported through `onSpend`. */
+  /** Measured after the lock; reported through `onSpend`. 0: a read found nothing to delete, and none was sent. */
   readonly actualCredits: number | null
 }
 

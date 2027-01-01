@@ -333,6 +333,8 @@ describe('write engine', () => {
       contractId: 'I3', documentType: 'star', documentId: 'S', document: { values: 'the star' }, probeGone: async () => false, confirmTimeoutMs: 0,
     })
     expect(r.deleted).toBe(true)
+    // sent: 0 is kept for a delete that found nothing to delete
+    expect(r.actualCredits).toBeNull()
   })
 
   it('a replace whose refusal the SDK cannot decode has an unknown charge, never "nothing was charged"', async () => {

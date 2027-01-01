@@ -197,13 +197,13 @@ vi.mock('./writes', async (orig) => {
     },
     revokeMembershipDoc: async (_s: unknown, _a: unknown, _r: unknown, memberId: string, role: string) => {
       if (revokeFails) throw new Error('network: revoke failed')
-      if (revokeMisses) return real.ALREADY_GONE
+      if (revokeMisses) return { deleted: true, actualCredits: 0 }
       members = members.filter((m) => !(m.identity === memberId && m.role === role))
       onRevoked?.()
       if (revokeUnconfirmed) throw new UnconfirmedWriteError('m')
       if (revokeRefused) throw new ConsensusRefusal(40101, 'document not found')
       if (flipFromRevoke) flipping = 1
-      return { deleted: true, actualCredits: 0 }
+      return { deleted: true, actualCredits: null }
     },
   }
 })
@@ -1316,7 +1316,8 @@ describe('a removal succeeds only once the key has changed', () => {
     expect((await aliceSession()).resolution.currentEpoch).toBe(0)
     // gone from the list after all: the key change goes ahead
     members = members.filter((m) => m.identity !== b58(CAROL))
-    expect(await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')).not.toBe(0)
+    expect(await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')).toBe(1)
+    expect(wrapsTo(CAROL, 1)).toBe(0)
   })
 
   it('bots get their post key for a new epoch whose confirmation failed', async () => {
