@@ -135,6 +135,14 @@ describe('a run that cannot see everything it was to copy', () => {
     expect(s.wrote).not.toContain('refs/heads/main')
   })
 
+  it('never copies another branch than the one agreed to', async () => {
+    s.refs[PARENT]!.push(ref('refs/heads/old'))
+    s.config = { defaultBranch: 'old' }
+    s.resumes = true
+    expect(String(await settled(run()))).toMatch(/isn't finished: proj's branches changed since this was planned/)
+    expect(s.wrote.filter((w) => w.startsWith('refs/'))).toEqual([])
+  })
+
   it('an empty parent still makes an empty fork', async () => {
     s.packs[PARENT] = []
     s.refs[PARENT] = []

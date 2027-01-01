@@ -177,7 +177,7 @@ export class ObjectLocator {
       cum += counts[b] as number
       view.setUint32(b * 4, cum, false)
     }
-    return new ObjectLocator(bytes.subarray(0, end), cum)
+    return new ObjectLocator(end === bytes.length ? bytes : bytes.slice(0, end), cum)
   }
 
   /** The serialized `fanout || rows` bytes. Parity: forge-core `ObjectLocator::as_bytes`. */

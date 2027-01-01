@@ -645,6 +645,8 @@ async function runFork(sdk: EvoSDK, auth: WriteAuth, parent: RepoRef, input: Par
     const lastRef = `refs/heads/${last}`
     const offered = tips(parentRefs).includes(lastRef)
     const todo = defaultBranchLast(planRefs(parentRefs, forkRefs, input.defaultBranchOnly === true ? (offered ? last : defaultBranch) : undefined), last)
+    // A branch that came back since the plan may be picked instead of the one agreed to: plan again.
+    if (missingFrom(wanted.refs, [...tips(forkRefs), ...todo.map((r) => r.refName)]).length > 0) throw new ForkUnfinishedError(`${parent.name}'s branches changed since this was planned`)
     for (const { refName, oid } of todo) {
       await writeRefUpdate(sdk, auth, fork, { refName, newOid: oid }, { intent: `fork:${fork.repoId}:ref:${refName}:${oid}` })
       refsWritten.push(refName)

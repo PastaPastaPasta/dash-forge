@@ -130,14 +130,14 @@ describe('usePinnable', () => {
     await act(async () => root.render(<Pinnable />))
     expect(seen).toBeNull()
   })
-  it('reads the long pack list only when no git pack is stored outside Platform, and after the page', async () => {
+  it('reads the long pack list only when a git pack is on Platform, and after the page', async () => {
     vi.useFakeTimers()
     try {
       state.manifests.mockResolvedValue([])
       await act(async () => root.render(<Pinnable />))
       const run = (state.producer as (s: AbortSignal) => Promise<boolean | null>)
       const ended = noteRead('content')
-      state.packs.mockResolvedValue({ platform: 5, external: 9 })
+      state.packs.mockResolvedValue({ platform: 0, external: 9 })
       const pinnable = run(new AbortController().signal)
       await vi.advanceTimersByTimeAsync(5_000)
       expect(state.packs).not.toHaveBeenCalled()
@@ -145,7 +145,7 @@ describe('usePinnable', () => {
       await vi.advanceTimersByTimeAsync(400)
       expect(await pinnable).toBe(true)
       expect(state.manifests).not.toHaveBeenCalled()
-      state.packs.mockResolvedValue({ platform: 5, external: 0 })
+      state.packs.mockResolvedValue({ platform: 5, external: 9 })
       const other = run(new AbortController().signal)
       await vi.advanceTimersByTimeAsync(400)
       expect(await other).toBe(false)

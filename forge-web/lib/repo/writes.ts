@@ -1996,7 +1996,7 @@ export async function changeMemberRole(
   let granted: WriteResult = keyedResult()
   if (!keyChangeLeft) {
     await removing?.()
-    await revokeMembership(sdk, auth, repo, memberId, from)
+    await revokeMembership(sdk, auth, repo, memberId, from, current?.id)
     try {
       // A node a block behind may still list the deleted document: wait until it is gone before the
       // add, which would otherwise read it as a membership they already hold.
@@ -2060,12 +2060,14 @@ export async function revokeMembershipDoc(
   repo: RepoRef,
   memberId: string,
   role: Role,
+  /** Delete this document only: another one they hold by now is left alone. */
+  only?: string,
 ): Promise<DeleteResult> {
   if (auth.identityId !== repo.ownerId) throw new Error('only the repo owner can remove members')
   // A writer-document role (writer, triage, reader) deletes the member's `writer` document,
   // whichever of them it grants: a member holds at most one.
   const existing = await planMemberRevoke(sdk, repo, memberId, role)
-  if (existing === null) return ALREADY_GONE
+  if (existing === null || (only !== undefined && existing.documentId !== only)) return ALREADY_GONE
   const result = await deleteDocumentIdempotent(sdk, auth, {
     contractId: repo.forge.core,
     documentType: existing.documentType,
@@ -2086,11 +2088,13 @@ const REVOKE_TRIES = 3
 /**
  * {@link revokeMembershipDoc}, never done on one node's word: a node behind answers that there is no
  * such membership (it may have been added a moment ago) and nothing is sent. The list then has to say
- * so several times in a row; while any read still shows the role, the delete is tried again.
+ * so several times in a row; while any read still shows the role, the delete is tried again, on the
+ * document that read showed: one of another role set meanwhile stands.
  */
-async function revokeMembership(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, memberId: string, role: Role): Promise<DeleteResult> {
+async function revokeMembership(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, memberId: string, role: Role, only?: string): Promise<DeleteResult> {
+  let target = only
   for (let i = 0; i < REVOKE_TRIES; i++) {
-    const result = await revokeMembershipDoc(sdk, auth, repo, memberId, role)
+    const result = await revokeMembershipDoc(sdk, auth, repo, memberId, role, target)
     if (result.actualCredits !== 0) return result
     const listed = await retryWhileMissing(async () => {
       const held = await findMembership(sdk, repo, role, memberId)
@@ -2098,6 +2102,7 @@ async function revokeMembership(sdk: EvoSDK, auth: WriteAuth, repo: RepoRef, mem
     }, GONE_CHECKS)
     invalidateMembers(repo, auth.network)
     if (listed === null) return result
+    target = listed.id
   }
   throw new UnconfirmedWriteError('', `They still have the ${role} role: Platform's nodes don't agree yet. Try again in a minute.`)
 }

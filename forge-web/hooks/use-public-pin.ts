@@ -25,8 +25,8 @@ const AFTER_PAGE_MS = 20_000
  * Whether Pin has anything to keep for a public repo, signed in or not (null while reading): false
  * when every pack is kept on Platform, which stores it permanently.
  *
- * One proved sum says so for a repo with git packs stored elsewhere. Only one with none reads its
- * pack list, a long read for a button every page shows. Both wait for what the page shows.
+ * One proved sum says so for a repo with no git pack on Platform. Any other reads its pack list, as
+ * a pack stored elsewhere may have a copy on Platform too. Both wait for what the page shows.
  */
 export function usePinnable(repo: RepoRef): boolean | null {
   const { sdk, ready, network } = useSdk(repoContractIds(repo))
@@ -34,7 +34,8 @@ export function usePinnable(repo: RepoRef): boolean | null {
     async (signal) => {
       await pageReadsDone({ maxMs: AFTER_PAGE_MS, signal })
       if (signal.aborted) return null
-      if ((await readPackBytes(sdk!, repo, network)).external > 0) return true
+      const bytes = await readPackBytes(sdk!, repo, network)
+      if (bytes.external > 0 && bytes.platform === 0) return true
       return needsPin(repoPacks(await readBrowseManifests(sdk!, repo, { network })))
     },
     [ready, network, repo.repoId],
