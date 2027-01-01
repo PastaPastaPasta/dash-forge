@@ -226,8 +226,10 @@ describe("the repo home's read, before the other refs are in", () => {
     await act(async () => state.fail())
     await flush()
     expect(renders.at(-1)).toMatchObject({ settled: true, pending: true, failed: true })
+    state.invalidated = []
     await act(async () => reload())
     await flush()
+    expect(state.invalidated).toContain('R')
     expect(renders.at(-1)).toMatchObject({ settled: true, pending: true, failed: false })
     await act(async () => state.release())
     await flush()
