@@ -138,7 +138,9 @@ export function loadRest(): Promise<void> {
   if (loaded()) return Promise.resolve()
   if (loading === null) {
     const held = rest!
-    const run = Promise.all(held.files.map((file) => load(held, file))).then(() => undefined)
+    const run = Promise.all(held.files.map((file) => load(held, file))).then(() => {
+      if (lost) throw new Error(REST_LOST)
+    })
     loading = run
     run.catch(() => {
       if (loading === run) loading = null
