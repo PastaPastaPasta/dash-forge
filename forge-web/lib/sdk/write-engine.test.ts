@@ -337,6 +337,22 @@ describe('write engine', () => {
     expect(r.actualCredits).toBeNull()
   })
 
+  it('a delete that finds no document sends nothing and says so', async () => {
+    let sent = false
+    const script: Script = {
+      platformNonce: 1n,
+      broadcast: () => undefined,
+      wait: async () => ({}),
+      exists: async () => undefined,
+      del: async () => {
+        sent = true
+      },
+    }
+    const r = await deleteDocumentIdempotent(sdkOf(script, []), auth([]), { contractId: 'I4', documentType: 'writer', documentId: 'X', confirmTimeoutMs: 0 })
+    expect(sent).toBe(false)
+    expect(r).toEqual({ deleted: true, actualCredits: 0 })
+  })
+
   it('a replace whose refusal the SDK cannot decode has an unknown charge, never "nothing was charged"', async () => {
     const spends: SpendEvent[] = []
     const script: Script = {
