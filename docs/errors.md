@@ -246,6 +246,8 @@ A clone or fetch of a **public repository that was private before** stops with E
 
 **What to do:** a maintainer runs `dg repo keys repair <owner>/<repo>`, then you try again. Nothing was written.
 
+**After removing someone** ("… was removed from …, but the key was not rotated"), the removal stands and the key hasn't changed, so they can still read what is written next. **What to do:** run `dg repo keys rotate <owner>/<repo>` before anyone writes anything new, then the `dg collab remove` command the error prints, to finish the rest of the removal. For someone who lost a role but keeps another, change the key, then check the environments they last saved: a planned new save of them was not made.
+
 **Making a repository public** (`dg repo make-public`, or **Finish** in the web app's Danger zone) stops with E310 in these cases:
 
 - *Platform hasn't caught up with the run's own key change yet.* **What to do:** wait, and run it again with `--resume`; a run whose key change Platform may still show is never started over. Only if the network itself was reset (a test network wiped and started again), so the record names a key change that no longer exists, remove `~/.local/state/dash-forge/make-public/<repo id>/` (under `$XDG_STATE_HOME` when set), or the site's storage in the browser.

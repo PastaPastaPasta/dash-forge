@@ -188,8 +188,9 @@ export function parseWrapDoc(doc: PlainDocument): Omit<WrapDoc, 'row'> & { row: 
   const memberId = idField(doc, 'memberId')
   const epoch = num(doc, 'epoch')
   if (id === undefined || owner === undefined || memberId === undefined || doc['epoch'] == null || !isU32(epoch)) return null
+  const height = blockHeightOf(doc)
   return {
-    row: { id, owner, memberId, epoch, recipientKeyId: num(doc, 'recipientKeyId') },
+    row: { id, owner, memberId, epoch, ...(height !== undefined ? { createdAtBlockHeight: height } : {}), recipientKeyId: num(doc, 'recipientKeyId') },
     senderKeyId: num(doc, 'senderKeyId'),
     createdAt: num(doc, '$createdAt'),
     raw: doc,

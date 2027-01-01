@@ -67,6 +67,9 @@ pub struct WrapRow {
     pub member_id: [u8; 32],
     /// `epoch`.
     pub epoch: u32,
+    /// `$createdAtBlockHeight` (§5.6); unknown counts as written after the key was stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at_block_height: Option<u64>,
     /// `recipientKeyId`.
     pub recipient_key_id: u32,
     /// Whether `recipientKeyId` is still an enabled key on the member's identity (§5.6).
@@ -122,7 +125,7 @@ pub enum Alert {
         #[serde(with = "hex32")]
         author: [u8; 32],
     },
-    /// The current epoch is wrapped to identities that are not members, or is burned: rotate
+    /// Identities that are not members hold the current epoch's key, or it is burned: rotate
     /// (H2, §5.3). `members` is empty for a burned epoch with no wrapped non-member.
     #[serde(rename_all = "camelCase")]
     RotationRequired {
@@ -152,7 +155,8 @@ impl Alert {
 pub struct Repair {
     /// Rotate (§5.5 steps 1–4): the current epoch is wrapped to a non-member, or is burned.
     pub rotate: bool,
-    /// Wrapped identities that are not members.
+    /// Identities that hold the current key but are not members: a current maintainer wrapped it
+    /// to them, or a former maintainer who had it did.
     #[serde(with = "hex32_vec")]
     pub non_members: Vec<[u8; 32]>,
     /// Members with no wrap for the current epoch to an enabled key: wrap them, no rotation.
@@ -486,10 +490,10 @@ fn select_anchors<'c>(
         let Some(&anchor) = valid.iter().find(|c| maintainers.contains(&c.owner)) else {
             break;
         };
-        let commit = anchor_of(anchor).commit;
+        let commit = commit_of(anchor);
         let first = valid
             .iter()
-            .find(|c| commit.is_some() && anchor_of(c).commit == commit)
+            .find(|c| commit.is_some() && commit_of(c) == commit)
             .map_or(anchor, |c| *c);
         anchors.insert(e, (anchor, first.created_at_block_height));
         stated = Some(order(first));
@@ -502,15 +506,18 @@ fn select_anchors<'c>(
     (anchors, gaps)
 }
 
-fn anchor_of(c: &ConfigRow) -> Anchor {
-    let commit = (c.enc.len() >= MIN_V2 && c.enc[0] == V2)
-        .then(|| c.enc[1..33].try_into().expect("32 bytes"));
+/// The commitment a config carries; `None` when it is not a v2 body.
+fn commit_of(c: &ConfigRow) -> Option<[u8; 32]> {
+    (c.enc.len() >= MIN_V2 && c.enc[0] == V2).then(|| c.enc[1..33].try_into().expect("32 bytes"))
+}
+
+fn anchor_of(c: &ConfigRow, stated_height: u64) -> Anchor {
     Anchor {
         id: c.id,
         owner: c.owner,
         height: c.created_at_block_height,
-        commit,
-        stated_height: c.created_at_block_height,
+        commit: commit_of(c),
+        stated_height,
     }
 }
 
@@ -609,18 +616,38 @@ fn burned_epochs(
 }
 
 /// The repair check of §5.6 for the current epoch `n`; a burned `n` always rotates.
+///
+/// Who holds the key is a wider question than whose wrap to accept (§5.4): whoever stated it does (a
+/// config for `n` with its commitment), and a wrap by a former maintainer hands it over too when
+/// they had it: they stated it, or wrote the wrap after it was first stated. Anything they posted
+/// before that, without stating the key, is not `n`'s key and cannot force a rotation.
 fn repair_check(
     n: u32,
+    anchor: &Anchor,
     burned: bool,
+    configs: &[ConfigRow],
     wraps: &[WrapRow],
     maintainers: &BTreeSet<[u8; 32]>,
     members: &BTreeSet<[u8; 32]>,
 ) -> Repair {
     let from_maintainer = |w: &&WrapRow| w.epoch == n && maintainers.contains(&w.owner);
+    let stated_it: BTreeSet<[u8; 32]> = configs
+        .iter()
+        .filter(|c| c.epoch == n && anchor.commit.is_some() && commit_of(c) == anchor.commit)
+        .map(|c| c.owner)
+        .collect();
+    let hands_over = |w: &&WrapRow| {
+        from_maintainer(w)
+            || (w.epoch == n
+                && (stated_it.contains(&w.owner)
+                    || w.created_at_block_height
+                        .is_none_or(|h| h > anchor.stated_height)))
+    };
     let wrapped: BTreeSet<[u8; 32]> = wraps
         .iter()
-        .filter(from_maintainer)
+        .filter(hands_over)
         .map(|w| w.member_id)
+        .chain(stated_it.iter().copied())
         .collect();
     let enabled: BTreeSet<[u8; 32]> = wraps
         .iter()
@@ -658,15 +685,7 @@ pub fn resolve_epochs(
     let first: BTreeMap<u32, &ConfigRow> = selected.iter().map(|(&e, (c, _))| (e, *c)).collect();
     let anchors: BTreeMap<u32, Anchor> = selected
         .iter()
-        .map(|(&e, (c, stated))| {
-            (
-                e,
-                Anchor {
-                    stated_height: *stated,
-                    ..anchor_of(c)
-                },
-            )
-        })
+        .map(|(&e, (c, stated))| (e, anchor_of(c, *stated)))
         .collect();
     let current_epoch = anchors.keys().next_back().copied();
     let unanchored: Vec<u32> = configs
@@ -718,8 +737,17 @@ pub fn resolve_epochs(
     }
 
     let burned = burned_epochs(repo_id, &first, &keys);
-    let repair =
-        current_epoch.map(|n| repair_check(n, burned.contains(&n), wraps, &maintainers, &members));
+    let repair = current_epoch.map(|n| {
+        repair_check(
+            n,
+            &anchors[&n],
+            burned.contains(&n),
+            configs,
+            wraps,
+            &maintainers,
+            &members,
+        )
+    });
     if let (Some(r), Some(n)) = (&repair, current_epoch) {
         if r.rotate && maintainers.contains(reader) {
             alerts.insert(Alert::RotationRequired {

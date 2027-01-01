@@ -935,8 +935,10 @@ def config(label, owner, epoch, K, height, prev=None, created_at=None, fields=b"
                 createdAt=height * 1000 if created_at is None else created_at, enc=H(enc))
 
 
-def wrap(wid, owner, member_id, epoch, K=None, enabled=True, key_id=4):
+def wrap(wid, owner, member_id, epoch, K=None, enabled=True, key_id=4, height=None):
     w = dict(id=H(cid(wid)), owner=owner, memberId=member_id, epoch=epoch, recipientKeyId=key_id, keyEnabled=enabled)
+    if height is not None:
+        w["createdAtBlockHeight"] = height
     if K is not None:
         w["key"] = H(K)
     return w
@@ -1249,6 +1251,75 @@ def epoch_vectors():
        team, [c0, c1], [wrap("w1a", ALICE, ALICE, 1), wrap("w1b", ALICE, BOB, 1, K1), wrap("w1m", ALICE, MALLORY, 1)],
        dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, readable=[0, 1], writeEpoch=None,
             repair=repair(rotate=True, non_members=[MALLORY])))
+    # §5.6: a wrap by a former maintainer who had the current key still hands it over
+    c1d = config("c1-dave", DAVE, 1, K1, 1000, prev=(0, K0))
+    c1re = config("c1-re", ALICE, 1, K1, 3500, prev=(0, K0))
+    made = [wrap("w1dd", DAVE, DAVE, 1, height=997), wrap("w1da", DAVE, ALICE, 1, height=998),
+            wrap("w1db", DAVE, BOB, 1, height=999)]
+    kept = [wrap("w1aa", ALICE, ALICE, 1, K1, height=3400), wrap("w1ab", ALICE, BOB, 1, height=3401)]
+    leaked = dict(currentEpoch=1, anchors={"0": "c0", "1": "c1-re"}, readable=[0, 1], writeEpoch=None,
+                  alerts=[dict(kind="rotationRequired", epoch=1, members=[DAVE])],
+                  repair=repair(rotate=True, non_members=[DAVE]))
+    ev("rotation_required_when_former_maintainer_made_the_key",
+       "dave made epoch 1's key, wrapped it to himself and was removed with no rotation; alice re-anchored it. His own "
+       "wrap is no longer a current maintainer's, but his config states the anchor's key, so he holds it: rotate, and "
+       "nothing is written under it meanwhile.",
+       team, [c0, c1d, c1re], made + kept, leaked, reader=ALICE)
+    ev("former_maintainer_made_the_key_without_own_wrap",
+       "the same repository, where dave never wrapped the key to himself: stating it is proof enough that he has it.",
+       team, [c0, c1d, c1re], made[1:] + kept, leaked, reader=ALICE)
+    ev("former_maintainer_made_the_key_blocks_writers",
+       "the same repository read by a writer: no write epoch, and no alert (only maintainers are asked to rotate).",
+       team, [c0, c1d, c1re], made + [wrap("w1aa", ALICE, ALICE, 1, height=3400), wrap("w1ab", ALICE, BOB, 1, K1, height=3401)],
+       dict(leaked, alerts=[]))
+    ev("former_maintainer_wrap_after_statement_requires_rotation",
+       "alice stated epoch 1's key at block 1000; dave, a maintainer then, wrapped it to mallory at block 1500. He "
+       "stated no key, but wrote after the key was out: mallory counts as holding it.",
+       team, [c0, c1], [wrap("w1aa", ALICE, ALICE, 1, K1, height=998), wrap("w1ab", ALICE, BOB, 1, height=999),
+                        wrap("w1dm", DAVE, MALLORY, 1, height=1500)],
+       dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, readable=[0, 1], writeEpoch=None,
+            alerts=[dict(kind="rotationRequired", epoch=1, members=[MALLORY])],
+            repair=repair(rotate=True, non_members=[MALLORY])), reader=ALICE)
+    ev("former_maintainer_wrap_counts_from_stated_height",
+       "epoch 1's key was first stated at block 1000 (dave) and re-anchored at block 3500 (alice): erin's wrap to "
+       "mallory at block 2000 comes after the statement, though before the anchor.",
+       team + [member(DAVE, "writer")], [c0, c1d, c1re],
+       kept + [wrap("w1ad", ALICE, DAVE, 1, height=3402), wrap("w1em", ERIN, MALLORY, 1, height=2000)],
+       dict(leaked, alerts=[dict(kind="rotationRequired", epoch=1, members=[MALLORY])],
+            repair=repair(rotate=True, non_members=[MALLORY])), reader=ALICE)
+    ev("former_maintainer_preposted_wrap_ignored",
+       "before he was removed, dave posted wraps for epoch 1 to himself (block 900 and, at the statement's own height, "
+       "to mallory at block 1000) with no config: he could not have had the key alice stated at block 1000, so no "
+       "rotation; such wraps cannot force one.",
+       team, [c0, c1], [wrap("w1dd", DAVE, DAVE, 1, height=900), wrap("w1dm", DAVE, MALLORY, 1, height=1000),
+                        wrap("w1aa", ALICE, ALICE, 1, K1, height=998), wrap("w1ab", ALICE, BOB, 1, height=999)],
+       dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, readable=[0, 1], writeEpoch=1, repair=ok_repair), reader=ALICE)
+    ev("former_maintainer_other_key_ignored",
+       "dave lost the race for epoch 1, or posted for it in advance: his config states another key, so his wraps before "
+       "alice's statement hand over nothing that is used.",
+       team, [c0, config("c1-dave", DAVE, 1, Kd, 900, prev=(0, K0)), c1],
+       [wrap("w1dd", DAVE, DAVE, 1, height=899), wrap("w1aa", ALICE, ALICE, 1, K1, height=998),
+        wrap("w1ab", ALICE, BOB, 1, height=999)],
+       dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, readable=[0, 1], writeEpoch=1, repair=ok_repair), reader=ALICE)
+    ev("former_maintainer_who_stays_a_member_no_rotation",
+       "dave made epoch 1's key and is a writer now: everyone he wrapped it to is a member, so no rotation; his wraps "
+       "still do not count as the members' own (§5.4), so bob is wrapped again.",
+       team + [member(DAVE, "writer")], [c0, c1d, c1re],
+       made + [wrap("w1aa", ALICE, ALICE, 1, K1, height=3400), wrap("w1ad", ALICE, DAVE, 1, height=3402)],
+       dict(currentEpoch=1, anchors={"0": "c0", "1": "c1-re"}, readable=[0, 1], writeEpoch=1, repair=repair(missing=[BOB])),
+       reader=ALICE)
+    ev("former_maintainer_key_rotated_past_no_repair",
+       "once epoch 2 is anchored, who held epoch 1's key no longer matters.",
+       team, [c0, c1d, c1re, config("c2", ALICE, 2, K2, 4000, prev=(1, K1))],
+       made + [wrap("w2aa", ALICE, ALICE, 2, K2, height=3998), wrap("w2ab", ALICE, BOB, 2, height=3999)],
+       dict(currentEpoch=2, anchors={"0": "c0", "1": "c1-re", "2": "c2"}, readable=[0, 1, 2], writeEpoch=2,
+            repair=ok_repair), reader=ALICE)
+    ev("former_maintainer_wrap_without_height_counts",
+       "a wrap row with no block height is taken as written after the statement: never as harmless.",
+       team, [c0, c1], [wrap("w1aa", ALICE, ALICE, 1, K1), wrap("w1ab", ALICE, BOB, 1), wrap("w1dm", DAVE, MALLORY, 1)],
+       dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, readable=[0, 1], writeEpoch=None,
+            alerts=[dict(kind="rotationRequired", epoch=1, members=[MALLORY])],
+            repair=repair(rotate=True, non_members=[MALLORY])), reader=ALICE)
     ev("missing_wrap_repaired_without_rotation", "a member with no wrap for the current epoch is wrapped, no rotation.",
        team + [member(FRANK, "writer")], [c0, c1], [wrap("w1a", ALICE, ALICE, 1), wrap("w1b", ALICE, BOB, 1)],
        dict(currentEpoch=1, anchors={"0": "c0", "1": "c1"}, repair=repair(missing=[FRANK])), reader=ALICE)

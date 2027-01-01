@@ -400,7 +400,7 @@ async fn add(ctx: &Ctx, repo: &str, member: &str, role: RoleArg, wait: Option<u6
         Some(
             rotate_after_removal(&signer, handle, member, None)
                 .await
-                .map_err(|e| not_rotated(&e, repo, member))?,
+                .map_err(|e| not_rotated(&e, repo, member, &Unrotated::RoleChanged))?,
         )
     } else {
         None
@@ -650,12 +650,24 @@ async fn remove(ctx: &Ctx, repo: &str, member: &str, role: RoleArg, no_resave: b
         && (removed
             || rotation_still_pending(&signer, handle, member)
                 .await
-                .unwrap_or(false));
+                .with_context(|| {
+                    format!("checking whether {member} still holds the key of {repo}")
+                })?);
     let rotation = if needs_rotation {
         Some(
             rotate_after_removal(&signer, handle, member, Some(role))
                 .await
-                .map_err(|e| not_rotated(&e, repo, member))?,
+                .map_err(|e| {
+                    let kept = held_roles.iter().find(|r| doc_type(**r) != doc_type(role));
+                    let left = match kept {
+                        Some(k) => Unrotated::RoleRemoved {
+                            role,
+                            holds_key: holds_members_key(*k),
+                        },
+                        None => Unrotated::Removed(role),
+                    };
+                    not_rotated(&e, repo, member, &left)
+                })?,
         )
     } else {
         None
@@ -909,24 +921,53 @@ async fn reanchor(
     Ok((r.dropped, r.losing))
 }
 
-/// The error of a removal whose rotation failed after the delete landed.
-fn not_rotated(e: &anyhow::Error, repo: &str, member: &str) -> anyhow::Error {
+/// The membership change that landed while its rotation failed.
+enum Unrotated {
+    /// They are no longer a member.
+    Removed(Role),
+    /// They lost `role` and keep another, which holds the key or not.
+    RoleRemoved { role: Role, holds_key: bool },
+    /// Their role changed to one that does not hold the key.
+    RoleChanged,
+}
+
+/// The error of a membership change whose rotation failed after it landed.
+fn not_rotated(e: &anyhow::Error, repo: &str, member: &str, left: &Unrotated) -> anyhow::Error {
     let why = forge_core::user_error::classify(
         e.chain(),
         &forge_core::user_error::ErrorContext::default(),
     );
-    UserError::new(
+    let what = match left {
+        Unrotated::Removed(_) => format!("{member} was removed from {repo}"),
+        Unrotated::RoleRemoved { role, .. } => {
+            format!("{member}'s {} access to {repo} was removed", role.label())
+        }
+        Unrotated::RoleChanged => format!("{member}'s access to {repo} was changed"),
+    };
+    let mut u = UserError::new(
         codes::ROTATION_PENDING,
-        format!("{member} was removed from {repo}, but the key was not rotated"),
+        format!("{what}, but the key was not rotated"),
     )
     .cause(format!("{}: {}", why.code, why))
     .fix(format!(
-        "run `dg repo keys repair {repo}` (any maintainer can)"
-    ))
-    .fix(format!("run `dg collab remove {repo} {member}` again"))
-    .note(format!(
-        "until the key rotates, {member} can still read new content"
-    ))
+        "change the key now: `dg repo keys rotate {repo}` (any maintainer can)"
+    ));
+    if let Unrotated::Removed(role) = left {
+        u = u.fix(format!(
+            "then run `dg collab remove {repo} {member} --role {}` again, which finishes the rest of the removal",
+            role.as_str()
+        ));
+    }
+    if matches!(left, Unrotated::RoleRemoved { .. }) {
+        u = u.fix(format!(
+            "then check the environments {member} saved last, which were not saved again: `dg env ls {repo}`"
+        ));
+    }
+    u.note(if matches!(left, Unrotated::RoleRemoved { holds_key: true, .. }) {
+        format!("the key copies {member} gave other members no longer count: until the key rotates, those members may not be able to write")
+    } else {
+        format!("until the key rotates, {member} can still read new content: write nothing new before it")
+    })
     .into()
 }
 
@@ -1083,6 +1124,44 @@ mod tests {
     use super::*;
 
     const ROLES: [Role; 4] = [Role::Maintainer, Role::Writer, Role::Triage, Role::Reader];
+
+    #[test]
+    fn an_unrotated_key_says_to_rotate_first_and_what_changed() {
+        let e = anyhow::anyhow!("boom");
+        let text = |left| match not_rotated(&e, "o/r", "bob", &left).downcast_ref::<UserError>() {
+            Some(u) => (u.to_string(), u.render("dg", false)),
+            None => panic!("a UserError"),
+        };
+        let (title, all) = text(Unrotated::Removed(Role::Maintainer));
+        assert!(title.contains("bob was removed from o/r"), "{title}");
+        let rotate = all.find("dg repo keys rotate o/r").unwrap();
+        let again = all
+            .find("dg collab remove o/r bob --role maintainer")
+            .unwrap();
+        assert!(rotate < again, "{all}");
+        assert!(!all.contains("keys repair"), "{all}");
+        let (title, all) = text(Unrotated::RoleChanged);
+        assert!(title.contains("bob's access to o/r was changed"), "{title}");
+        assert!(all.contains("dg repo keys rotate o/r"), "{all}");
+        assert!(!all.contains("collab remove"), "{all}");
+        let demoted = |holds_key| Unrotated::RoleRemoved {
+            role: Role::Maintainer,
+            holds_key,
+        };
+        let (title, all) = text(demoted(false));
+        assert!(title.contains("access to o/r was removed"), "{title}");
+        assert!(all.contains("bob can still read"), "{all}");
+        assert!(!all.contains("collab remove"), "{all}");
+        let (title, all) = text(demoted(true));
+        let want = format!(
+            "bob's {} access to o/r was removed",
+            Role::Maintainer.label()
+        );
+        assert!(title.contains(&want), "{title}");
+        assert!(all.contains("dg repo keys rotate o/r"), "{all}");
+        assert!(!all.contains("collab remove"), "{all}");
+        assert!(!all.contains("bob can still read"), "{all}");
+    }
 
     #[test]
     fn a_repo_with_a_members_key_wraps_every_role_and_rotates_on_removal() {

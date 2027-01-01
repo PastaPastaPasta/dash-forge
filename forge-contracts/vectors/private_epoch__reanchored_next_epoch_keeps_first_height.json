@@ -1,6 +1,6 @@
 {
   "name": "reanchored_next_epoch_keeps_first_height",
-  "description": "dave anchored epoch 1 at block 1000 and was removed; alice re-anchored it with the same commitment at block 3500. The late-content cut-off for epoch 0 is stated(1) + 240 = 1240 (dave's config, the key's first statement), not the re-anchor's 3500 + 240: a removed member's content under epoch 0 at 1240 is shown, at 1241, 3000 and 3741 it is Late, as it was before the re-anchor; a current member's is shown. A manifest under epoch 0 at 1100 is suspect: epoch 1 is current from block 1000 (§8.2).",
+  "description": "dave anchored epoch 1 at block 1000 and was removed; alice re-anchored it with the same commitment at block 3500. The late-content cut-off for epoch 0 is stated(1) + 240 = 1240 (dave's config, the key's first statement), not the re-anchor's 3500 + 240: a removed member's content under epoch 0 at 1240 is shown, at 1241, 3000 and 3741 it is Late, as it was before the re-anchor; a current member's is shown. A manifest under epoch 0 at 1100 is suspect: epoch 1 is current from block 1000 (§8.2). dave still has epoch 1's key, so it rotates before the next write.",
   "case": "private_epoch",
   "rules": "v2",
   "input": {
@@ -118,12 +118,12 @@
       0,
       1
     ],
-    "writeEpoch": 1,
+    "writeEpoch": null,
     "unanchored": [],
     "alerts": [],
     "repair": {
-      "rotate": false,
-      "nonMembers": [],
+      "rotate": true,
+      "nonMembers": ["d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"],
       "missingWraps": []
     },
     "content": [

@@ -505,7 +505,7 @@ fn role_change_interrupted(
     u = if keyed {
         u.fix(format!(
             "or, if {member} should not be re-added, run `dg collab remove {repo_name} {member}` \
-             (or `dg repo keys repair {repo_name}`) so the key rotates away from them"
+             (or `dg repo keys rotate {repo_name}`) so the key rotates away from them"
         ))
     } else {
         u.fix(format!(

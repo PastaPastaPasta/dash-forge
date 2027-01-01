@@ -1118,14 +1118,41 @@ describe('a removal succeeds only once the key has changed', () => {
     await bobMadeTheKey()
     const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', failAfterDelete(100)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair on the repo page to finish/)
+    const s = await aliceSession()
+    expect(s.resolution.currentEpoch).toBe(1)
+    // nothing is written under the key they hold, and Repair changes it
+    expect(s.resolution.writeEpoch).toBeNull()
+    expect(planRepair(s, b58(ALICE), FORGE)?.rotate).toEqual([b58(BOB)])
+    failNext['config'] = 0
+    await runRepair(ctx, 'repair')
+    const after = (await aliceSession()).resolution
+    expect(after.writeEpoch).toBeGreaterThan(1)
+    expect(wrapsTo(BOB, after.writeEpoch)).toBe(0)
+    expect(after.repair?.rotate).toBe(false)
+  })
+
+  it('names the command instead when it cannot be told whether Repair would change the key', async () => {
+    await bobMadeTheKey()
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      if (s.kind === 'deleted') membersFail = 1000
+    }).catch((e: unknown) => e)
+    membersFail = 0
     expect((err as Error).message).toMatch(/was removed, but the key change wasn't confirmed .*they may still read/)
     expect((err as Error).message).toContain(`dg repo keys rotate ${b58(ALICE)}/secret ${dgNetworkFlags()}`)
-    expect((err as Error).message).not.toMatch(/Open Repair/)
-    const s = await aliceSession()
-    expect(s.resolution.writeEpoch).toBe(1)
-    failNext['config'] = 0
-    await rotateRepoKey(ctx, [], 'by-hand')
-    expect((await aliceSession()).resolution.writeEpoch).toBeGreaterThan(1)
+  })
+
+  it('a removal interrupted before its key change (a closed tab) is finished by Repair', async () => {
+    await bobMadeTheKey()
+    // what the removal had done: the owner's own anchor and wraps in place of his, then the delete
+    wrap(ALICE, ALICE, 1, k1raw)
+    await anchor(ALICE, await EpochKeys.import(REPO, 1, k1raw), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    members = members.filter((m) => m.identity !== b58(BOB))
+    expect(planRepair(await aliceSession(), b58(ALICE), FORGE)?.rotate).toEqual([b58(BOB)])
+    await runRepair(ctx, 'repair')
+    const after = (await aliceSession()).resolution
+    expect(after.writeEpoch).toBe(2)
+    expect(wrapsTo(BOB, 2)).toBe(0)
   })
 
   it('the dialog shows that error as it is, whatever made the rotation fail', async () => {
@@ -1133,7 +1160,7 @@ describe('a removal succeeds only once the key has changed', () => {
       await bobMadeTheKey()
       failText = text
       const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', `rm-${seq}`, failAfterDelete(100)).catch((e: unknown) => e)
-      expect(writeFailure(err).message).toMatch(/^the member was removed, but the key change wasn't confirmed .*dg repo keys rotate/)
+      expect(writeFailure(err).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair/)
       failNext['config'] = 0
       for (const k of Object.keys(chain)) chain[k] = (chain[k] ?? []).filter((d) => d['epoch'] === 0)
       signed.clear()
@@ -1326,11 +1353,11 @@ describe('a removal succeeds only once the key has changed', () => {
     expect((err as Error).message).toBe("The removal isn't confirmed (not yet visible on Platform). Check again from here to finish it.")
   })
 
-  it('a maintainer who becomes a bot is not called removed, and may still read', async () => {
+  it('a maintainer who becomes a bot is not called removed', async () => {
     await bobMadeTheKey()
     members.push({ identity: b58(BOB), role: 'bot', createdAt: 6 })
     const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'maker-to-bot', failAfterDelete(100)).catch((e: unknown) => e)
-    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key change wasn't confirmed .*so they may still read/)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key was not rotated yet .*Open Repair/)
   })
 
   it("another maintainer's key that won is reported, once it stands without the removed member", async () => {

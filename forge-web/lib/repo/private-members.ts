@@ -1176,7 +1176,8 @@ async function joinsWithKey(c: PrivateWriteContext, session: PrivateSession, mem
   const epoch = r.currentEpoch
   if (epoch === null || !r.keys.has(epoch) || currentBurned(r)) return false
   const id = decodeIdentifier(memberId)
-  if (!(r.repair?.nonMembers ?? []).some((m) => bytesEqual(m, id))) return false
+  const outside = r.repair?.nonMembers ?? []
+  if (outside.length !== 1 || !bytesEqual(outside[0]!, id)) return false
   const holders = new Set(session.members.filter((m) => holdsMembersKey(m.role)).map((m) => m.identity))
   if (session.wraps.some((w) => w.row.epoch >= epoch && !bytesEqual(w.row.memberId, id) && !holders.has(base58Encode(w.row.memberId)))) return false
   const own = ownWrapOf(session, c.auth.identityId, memberId, epoch)
@@ -1338,9 +1339,9 @@ async function afterRevoke(c: PrivateWriteContext, e: unknown, drop: Dropped, st
   )
 }
 
-/** How to change the key by hand, where Repair is not offered. */
+/** How to change the key by hand, for when it is not known whether Repair would. */
 export const rotateByHand = (repo: RepoRef): string =>
-  `Before you write anything new, run \`dg repo keys rotate ${shellWord(`${repo.ownerId}/${repo.name}`)} ${dgNetworkFlags()}\`: Repair may not find this one`
+  `Before you write anything new, run \`dg repo keys rotate ${shellWord(`${repo.ownerId}/${repo.name}`)} ${dgNetworkFlags()}\``
 
 /** Platform's refusal of a delete whose document does not exist. */
 const DOCUMENT_NOT_FOUND_CODE = 40101
