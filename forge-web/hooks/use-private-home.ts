@@ -169,7 +169,7 @@ function sameRead(early: RepoHome, home: RepoHome): boolean {
 
 /** `resolved`, read from a list page's early home, with the public refs of `home`, the full one that replaced it. */
 function withRefsOf(resolved: RepoHome, home: RepoHome): RepoHome {
-  const { refsPending: _pending, ...rest } = resolved
+  const { refsPending: _pending, refsFailed: _failed, ...rest } = resolved
   return {
     ...rest,
     defaultBranch: home.defaultBranch,
@@ -318,8 +318,12 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // A lock while `withMembersRefs` ran closed sessions and wiped `private-nav`: reject the stale
     // result before registering secret refs or keeping it warm.
     if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
-    // Read from an early home (no public refs yet): neither registered nor kept, as it is not the repo's whole ref list.
-    if (out.refsPending === true) return out
+    // Read from an early home (the other public refs still to come): not kept, as it is not the repo's
+    // whole ref list, but its members-only names are registered, as the page may already link them.
+    if (out.refsPending === true) {
+      if (readOk) registerMembersRefs(addr, out, false)
+      return out
+    }
     if (readOk) registerMembersRefs(addr, out, true)
     keepWarm(key, repoId, written, out)
     return out
@@ -333,11 +337,14 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
   }
   // What `renew` read from the home the page gets next: shown as it is, with no read left to fail.
   const renewed = useRef<{ readonly from: RepoHome; readonly key: string; readonly generation: number; readonly home: RepoHome } | null>(null)
+  /** This tab's writes to the repo when the last read here started ({@link keepWarm}). */
+  const readAt = useRef(0)
   const state = useAsync<RepoHome>(
     async (signal) => {
       const base = home as RepoHome
       const generation = privateSessionGeneration()
       const written = writes.get(repoId) ?? 0
+      readAt.current = written
       if (!isPrivate) {
         const out = await withLetters(await membersHome(generation, written), generation)
         if (generation !== privateSessionGeneration()) throw new Error('the vault locked; unlock to read members-only content')
@@ -409,11 +416,20 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
   const resolved = state.data
   const current = useMemo<RepoHome | null>(
     () =>
-      resolved !== null && resolved.refsPending === true && home !== null && home.refsPending !== true && resolved.repo.repoId === home.repo.repoId
-        ? withRefsOf(resolved, home)
-        : resolved,
+      resolved === null || resolved.refsPending !== true || home === null || resolved.repo.repoId !== home.repo.repoId
+        ? resolved
+        : home.refsPending !== true
+          ? withRefsOf(resolved, home)
+          : resolved.refsFailed === home.refsFailed
+            ? resolved
+            : { ...resolved, refsFailed: home.refsFailed },
     [resolved, home],
   )
+  // Complete now, without another read of the members access: kept for the next page like one read whole.
+  useEffect(() => {
+    if (current === null || current === resolved || current.refsPending === true || current.lane === undefined) return
+    if ((current.lane.access === 'member' || current.lane.access === 'former') && !current.lane.session.closed) keepWarm(key, repoId, readAt.current, current)
+  }, [current, resolved, key, repoId])
   const loadingHome = useMemo<RepoHome | null>(
     () => (laneUnknown && publishedHome !== null ? { ...publishedHome.base, laneLoading: true } : null),
     [laneUnknown, publishedHome],
@@ -430,7 +446,7 @@ export function usePrivateHome(home: RepoHome | null, addr: RepoAddress): Privat
     // Before anything renders a link: warm seeds are keyed by repoId, so an address form that
     // differs from the first tab visit (e.g. with/without `?repo=`) must register its members-only
     // refs synchronously for `addr` too (idempotent; skipped if the session already closed).
-    if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed && fresh.refsPending !== true) {
+    if ((fresh.lane?.access === 'member' || fresh.lane?.access === 'former') && !fresh.lane.session.closed) {
       registerMembersRefs(addr, fresh, false)
     }
     return { home: fresh, pending: false, error: null, retry: reload, renew }

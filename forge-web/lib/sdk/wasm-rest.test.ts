@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { noteRead } from '../page-reads'
 import { attachRest, canLoadNow, loadRest, loadRestWhenQuiet, onRestLost, restLost } from './wasm-rest'
 
 /** The smallest valid module. */
@@ -188,6 +189,28 @@ describe('loadRestWhenQuiet', () => {
     expect(fetched).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1_100)
     expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for a page that is still reading what it shows, a minute at most', async () => {
+    const fetched = page()
+    await attachRest(firstFile().exports, URLS)
+    const ended = noteRead('content')
+    loadRestWhenQuiet()
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(fetched).not.toHaveBeenCalled()
+    ended()
+    await vi.advanceTimersByTimeAsync(2_100)
+    expect(fetched).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not wait for ever on a read that never ends', async () => {
+    const fetched = page()
+    await attachRest(firstFile().exports, URLS)
+    const ended = noteRead('content')
+    loadRestWhenQuiet()
+    await vi.advanceTimersByTimeAsync(62_100)
+    expect(fetched).toHaveBeenCalledTimes(2)
+    ended()
   })
 
   it('leaves it until it is needed when the reader asked to save data', async () => {

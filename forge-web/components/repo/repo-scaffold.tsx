@@ -28,7 +28,7 @@ import { PrivateRepoState } from '@/components/repo/private-repo-state'
 import { RepoNotFound } from '@/components/repo/repo-not-found'
 import { HiddenNotice } from '@/components/hidden-notice'
 import { MirrorTrustProvider } from '@/components/repo/mirror-trust'
-import { failedRows, selectRef, type RepoHome, type RepoHomeRefs, type SelectedRef } from '@/lib/view'
+import { failedRows, readGateways, selectRef, type RepoHome, type RepoHomeRefs, type SelectedRef } from '@/lib/view'
 import { useRepoTrust } from '@/hooks/use-repo-trust'
 import { TrustFailureBanner } from '@/components/ui/trust-alert'
 import { TrustPanel } from '@/components/ui/trust-panel'
@@ -37,6 +37,7 @@ import { SignedOutView } from '@/contexts/auth-context'
 import { usePublicView } from '@/hooks/use-public-view'
 import { MembersOnlyCreateNotice, PublicViewBanner, ViewAsPublicButton } from '@/components/repo/audience'
 import { ConversionStalledBanner } from '@/components/repo/conversion-status'
+import { preconnectNodes } from '@/lib/sdk/node-set'
 import { warmPeer } from '@/lib/storage/p2p'
 
 export function RepoScaffold({
@@ -76,7 +77,8 @@ export function RepoScaffold({
   browse?: boolean
   /**
    * `default`: the page shows no ref but the default branch (the issue and PR lists), so its home
-   * resolves that branch alone ({@link RepoHomeRefs}).
+   * resolves that branch alone; `first`: it opens on that branch and shows the others once they are
+   * read ({@link RepoHomeRefs}).
    */
   refs?: RepoHomeRefs
   /**
@@ -93,12 +95,15 @@ export function RepoScaffold({
   reads?: PageReads
 }): JSX.Element {
   const repoHome = useRepoHome(addr, { browse, totals: rail, refs, page: reads })
-  // A page that reads code dials the IPFS peers at once, so the connection is up by the time its
-  // first pack is read (the dial costs about two round trips more than a gateway request); not when
-  // the repo is already known to store its packs elsewhere.
+  // A page that reads code dials the IPFS peers and gateway once its repo is known to store packs
+  // there, so the connection is up by the time the first one is read. Not before: loading the peer
+  // client then takes a phone's CPU and connection from finding the repo itself.
   const backendKind = repoHome.data?.backend.kind
   useEffect(() => {
-    if (browse && backendKind !== 'platform' && backendKind !== 's3' && backendKind !== 'https') void warmPeer()
+    if (!browse || backendKind === undefined || backendKind === 'platform' || backendKind === 's3' || backendKind === 'https') return
+    void warmPeer()
+    // The gateway its files come from when no peer serves them.
+    preconnectNodes(readGateways().slice(0, 1).map((g) => new URL(g).origin))
   }, [browse, backendKind])
   // "View as public" (DESIGN §10): the whole page, the repo's own state included, read signed out.
   const [publicView, setPublicView] = usePublicView(repoHome.data?.repo.repoId ?? '')

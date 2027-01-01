@@ -127,6 +127,21 @@ describe('ObjectLocator.merge', () => {
     expect(ObjectLocator.merge([a, b]).asBytes()).toEqual(ObjectLocator.merge([b, a]).asBytes())
   })
 
+  it('gives every row once, in order, whatever the sizes of the fragments', () => {
+    let seed = 7
+    const random = (n: number): number => (seed = (seed * 48_271) % 2_147_483_647) % n
+    for (const sizes of [[400, 3, 1, 0, 12], [1, 300], [50, 50, 50], [0, 0], [2, 90, 1, 1, 1, 1, 200]]) {
+      const packed = sizes.map((size, packRef) => {
+        const held = new Set(Array.from({ length: size }, () => random(300)))
+        return [...held].map((n) => [n, packRef * 1_000 + n] as const)
+      })
+      const parts = packed.map((objects, packRef) => fragment(packRef, objects))
+      const all = packed.flatMap((objects, packRef) => objects.map(([n, offset]) => ({ oidHex: oid(n), packRef, offset, length: 10 + n, deltaDepth: 0 })))
+      // The first fragment is there twice, as a pack indexed twice is.
+      expect(ObjectLocator.merge([...parts, parts[0]!]).asBytes()).toEqual(serializeLocator(all))
+    }
+  })
+
   it('returns a single fragment unchanged', () => {
     const a = fragment(2, [[0x10, 100]])
     expect(ObjectLocator.merge([a])).toBe(a)

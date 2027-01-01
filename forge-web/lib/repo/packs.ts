@@ -294,6 +294,22 @@ export async function readPackCopies(
   return packsOfKind(copies, kind)[0] ?? null
 }
 
+/**
+ * The newest `limit` manifests of a repo, of any kind, newest first, each with its uploader's role
+ * ({@link readRepoPackManifests}): enough for what the last push stored, never a pack list
+ * (`packRef` counts every pack, {@link readPackManifests}).
+ */
+export async function readNewestManifests(sdk: EvoSDK, repo: RepoRef, limit: number): Promise<PackManifest[]> {
+  const [{ documents }, oracle] = await Promise.all([
+    queryDocumentsWithProof(sdk, repoSource(repo).repoQuery(DOC.packManifest, { orderBy: [['$createdAt', 'desc']], limit })),
+    readRoleOracle(sdk, repo),
+  ])
+  return documents.map((d) => {
+    const m = toManifest(d)
+    return { ...m, ownerRole: oracle.currentRole(m.uploader) }
+  })
+}
+
 /** The newest manifest of a given kind (the current locator / flatIndex), or null. */
 export async function readNewestManifestOfKind(
   sdk: EvoSDK,

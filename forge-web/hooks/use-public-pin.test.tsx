@@ -6,15 +6,18 @@ import type { RepoRef } from '@/lib/repo/contract'
 
 const KUBO = { name: 'node', settings: { kind: 'ipfs-kubo', provider: 'kubo', api: 'http://127.0.0.1:5001', gateway: '', publicGateway: '', pinningEndpoint: '' }, secrets: {} }
 const PLATFORM = { name: 'platform', settings: { kind: 'platform', provider: 'platform' }, secrets: {} }
-const state = vi.hoisted(() => ({ pin: vi.fn(), del: vi.fn(), reload: vi.fn(), check: vi.fn(), read: vi.fn(), status: null as unknown, asyncError: null as string | null }))
+const state = vi.hoisted(() => ({ pin: vi.fn(), del: vi.fn(), reload: vi.fn(), check: vi.fn(), read: vi.fn(), status: null as unknown, asyncError: null as string | null, producer: null as unknown, packs: vi.fn(), manifests: vi.fn() }))
 vi.mock('@/contexts/auth-context', () => ({ useAuth: () => ({ identity: 'me', signer: { identityId: 'me' } }) }))
 vi.mock('./use-sdk', () => ({ useSdk: () => ({ sdk: {}, ready: true, network: 'devnet' }) }))
 vi.mock('./use-write-guard', () => ({ useWriteGuard: () => ({ check: state.check, failed: (e: unknown) => `failed: ${String(e)}` }) }))
 vi.mock('./use-storage-config', () => ({ useStorageConfig: () => ({ config: { profiles: [PLATFORM, KUBO] }, needsUnlock: false }) }))
-vi.mock('./use-async', () => ({ useAsync: () => ({ data: state.status, error: state.asyncError, reload: state.reload }) }))
+vi.mock('@/lib/view/repo-facts', async (load) => ({ ...await load<object>(), readPackBytes: state.packs }))
+vi.mock('@/lib/repo/packs', async (load) => ({ ...await load<object>(), readBrowseManifests: state.manifests }))
+vi.mock('./use-async', () => ({ useAsync: (producer: unknown) => (state.producer = producer, { data: state.status, error: state.asyncError, reload: state.reload }) }))
 vi.mock('@/lib/spend-toast', () => ({ spendAction: async (_: unknown, work: (tag: (v: unknown) => unknown) => Promise<unknown>) => work((v) => v) }))
 vi.mock('@/lib/repo/pack-mirrors', async (load) => ({ ...await load<object>(), deleteMirror: state.del }))
 vi.mock('@/lib/storage/pin-copies', async (load) => ({ ...await load<object>(), pinPacks: state.pin, readPinStatus: state.read }))
+import { noteRead } from '@/lib/page-reads'
 import { usePinnable, usePrivatePinnable, usePublicPin } from './use-public-pin'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const repo = { forge: { core: 'core' }, repoId: 'r', ownerId: 'owner', name: 'repo', visibility: 'public' } as RepoRef
@@ -126,6 +129,30 @@ describe('usePinnable', () => {
     state.status = null
     await act(async () => root.render(<Pinnable />))
     expect(seen).toBeNull()
+  })
+  it('reads the long pack list only when no git pack is stored outside Platform, and after the page', async () => {
+    vi.useFakeTimers()
+    try {
+      state.manifests.mockResolvedValue([])
+      await act(async () => root.render(<Pinnable />))
+      const run = (state.producer as (s: AbortSignal) => Promise<boolean | null>)
+      const ended = noteRead('content')
+      state.packs.mockResolvedValue({ platform: 5, external: 9 })
+      const pinnable = run(new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(state.packs).not.toHaveBeenCalled()
+      ended()
+      await vi.advanceTimersByTimeAsync(400)
+      expect(await pinnable).toBe(true)
+      expect(state.manifests).not.toHaveBeenCalled()
+      state.packs.mockResolvedValue({ platform: 5, external: 0 })
+      const other = run(new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(400)
+      expect(await other).toBe(false)
+      expect(state.manifests).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

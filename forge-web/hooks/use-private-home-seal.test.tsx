@@ -129,6 +129,21 @@ describe('usePrivateHome members-only ref sealing', () => {
     expect(state.sealed[0]?.publicRefs).toEqual(['refs/heads/main'])
   })
 
+  it('seals them from a home whose other public refs are still read, which may list them already', async () => {
+    const base = {
+      repo: { repoId: 'R-early', ownerId: 'alice', name: 'demo', visibility: 'public', forge: {} },
+      branches: [{ refName: 'refs/heads/main', state: { state: 'resolved', oid: PUB_OID } }],
+      tags: [],
+      refsPartial: true,
+      refsPending: true,
+    } as unknown as RepoHome
+    const secret = { refName: 'refs/heads/secret-fix', audience: { kind: 'members' }, state: { state: 'resolved', oid: SEC_OID } } as unknown as RepoHome['branches'][number]
+    state.withMembersRefs = async (_sdk, h) => ({ ...h, branches: [...h.branches, secret] })
+    act(() => root.render(<Probe home={base} />))
+    await flush()
+    expect(state.sealed.at(-1)?.refs).toEqual(['refs/heads/secret-fix'])
+  })
+
   it('rejects stale withMembersRefs results if the vault locked in flight', async () => {
     const base = {
       repo: { repoId: 'R-lock', ownerId: 'alice', name: 'demo', visibility: 'public', forge: {} },

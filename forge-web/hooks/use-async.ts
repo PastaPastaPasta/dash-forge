@@ -26,6 +26,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { noteRead, type ReadWeight } from '@/lib/page-reads'
 import { errorMessage } from '@/lib/utils'
 
 export interface AsyncState<T> {
@@ -51,9 +52,11 @@ export function useAsync<T>(
   /** Told, through `signal`, when its result is no longer wanted (deps changed, or unmounted). */
   producer: (signal: AbortSignal) => Promise<T>,
   deps: readonly unknown[],
-  options: { enabled?: boolean; initial?: () => T | undefined } = {},
+  /** `weight`: whether the page waits for it ({@link ReadWeight}); work put off until then does not start before. */
+  options: { enabled?: boolean; initial?: () => T | undefined; weight?: ReadWeight } = {},
 ): AsyncState<T> {
   const enabled = options.enabled !== false
+  const weight = options.weight ?? 'content'
 
   // Serialize the caller's deps into a stable key so the effect depends on their values,
   // not on the array's identity — keeping the dependency array a constant shape.
@@ -96,6 +99,7 @@ export function useAsync<T>(
     let cancelled = false
     const stop = new AbortController()
     setLoading(true)
+    const ended = noteRead(weight)
     producerRef
       .current(stop.signal)
       .then((result) => {
@@ -108,11 +112,13 @@ export function useAsync<T>(
         setState({ key: depKey, data: null, error: errorMessage(e), cause: e, settled: true })
         setLoading(false)
       })
+      .finally(ended)
     return () => {
       cancelled = true
+      ended()
       stop.abort()
     }
-  }, [enabled, nonce, depKey])
+  }, [enabled, nonce, depKey, weight])
 
   return { data: current.data, loading, error: current.error, cause: current.cause, settled: current.settled, reload }
 }

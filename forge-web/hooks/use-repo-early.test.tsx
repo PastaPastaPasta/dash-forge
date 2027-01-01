@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   access: 0,
   retries: 0,
   release: (): void => undefined,
+  fail: (() => undefined) as () => void,
   /** The members-key sessions read, by cache key: one is read again only once it is dropped. */
   sessions: new Map<string, { id: string; closed: boolean; resolution: { keys: Map<number, unknown> } }>(),
   read: 0,
@@ -77,7 +78,10 @@ vi.mock('@/lib/view', () => ({
     const base = { repo, config, defaultBranch: 'main', branches: [], tags: [], refsPartial: true }
     await Promise.resolve()
     opts.early?.({ ...base, refsPending: true })
-    await new Promise<void>((resolve) => (state.release = resolve))
+    await new Promise<void>((resolve, reject) => {
+      state.release = resolve
+      state.fail = () => reject(new Error('no node answered'))
+    })
     return { ...base, branches: [{ refName: 'refs/heads/main', state: { state: 'resolved', oid: 'a'.repeat(40) } }] }
   },
   invalidateBrowseContext: (key: string) => void state.invalidated.push(key),
@@ -109,13 +113,15 @@ const ADDR = { owner: 'alice', name: 'demo', repoId: '' } as unknown as RepoAddr
 let host: HTMLDivElement
 let root: Root
 /** Each render's state: whether the page body would render, its members key, and its branches. */
-let renders: { settled: boolean; lane: string; branches: number; pending: boolean }[] = []
+let renders: { settled: boolean; lane: string; branches: number; pending: boolean; failed: boolean }[] = []
+let reload: () => void = () => undefined
 
-function Page({ addr = ADDR }: { addr?: RepoAddress }): null {
-  const home = useRepoHome(addr, { refs: 'default' })
+function Page({ addr = ADDR, refs = 'default' }: { addr?: RepoAddress; refs?: 'default' | 'first' | 'all' }): null {
+  const home = useRepoHome(addr, { refs })
   const priv = usePrivateHome(home.data ?? null, addr)
+  reload = () => void home.reload()
   if (priv !== null && !priv.pending) {
-    renders.push({ settled: home.settled, lane: priv.home.repo.lane?.id ?? '', branches: priv.home.branches.length, pending: priv.home.refsPending === true })
+    renders.push({ settled: home.settled, lane: priv.home.repo.lane?.id ?? '', branches: priv.home.branches.length, pending: priv.home.refsPending === true, failed: priv.home.refsFailed === true })
   }
   return null
 }
@@ -154,7 +160,7 @@ describe('a list page before its default branch is read', () => {
     await act(async () => state.release())
     await flush()
     // The full home's refs, laid over what was resolved: no render without the key, no second access read.
-    expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false })
+    expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false, failed: false })
     expect(new Set(renders.map((r) => r.lane))).toEqual(new Set([lane]))
     expect(state.access).toBe(1)
   })
@@ -171,8 +177,60 @@ describe('a list page before its default branch is read', () => {
       await act(async () => state.release())
       await flush()
     }
-    expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false })
+    expect(renders.at(-1)).toEqual({ settled: true, lane, branches: 1, pending: false, failed: false })
     expect(new Set(renders.map((r) => r.lane))).toEqual(new Set([lane]))
     expect(state.access).toBe(1)
+  })
+})
+
+describe("the repo home's read, before the other refs are in", () => {
+  it('shows its default branch to the home and to an issue list, never to a page that lists refs', async () => {
+    const addr = { ...ADDR, name: 'demo3' }
+    act(() => root.render(<Page addr={addr} refs="first" />))
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: true })
+    const homes = state.homes
+    // The two other pages join the same read.
+    renders = []
+    act(() => root.render(<Page key="list" addr={addr} refs="default" />))
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: true })
+    renders = []
+    act(() => root.render(<Page key="tree" addr={addr} refs="all" />))
+    await flush()
+    expect(renders).toEqual([])
+    expect(state.homes).toBe(homes)
+    await act(async () => state.release())
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: false, branches: 1 })
+  })
+
+  it('is not kept by a page that turns to another ref meanwhile', async () => {
+    const addr = { ...ADDR, name: 'demo4' }
+    act(() => root.render(<Page addr={addr} refs="first" />))
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: true })
+    renders = []
+    act(() => root.render(<Page addr={addr} refs="all" />))
+    await flush()
+    expect(renders).toEqual([])
+    await act(async () => state.release())
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ pending: false, branches: 1 })
+  })
+
+  it('stays when the other refs cannot be read, says so, and is completed by a retry', async () => {
+    const addr = { ...ADDR, name: 'demo5' }
+    act(() => root.render(<Page addr={addr} refs="first" />))
+    await flush()
+    await act(async () => state.fail())
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: true, failed: true })
+    await act(async () => reload())
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: true, failed: false })
+    await act(async () => state.release())
+    await flush()
+    expect(renders.at(-1)).toMatchObject({ settled: true, pending: false, failed: false, branches: 1 })
   })
 })

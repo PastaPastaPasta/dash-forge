@@ -322,9 +322,14 @@ const GIT_PACK_BYTES = 'gitPackBytes:'
 export async function readAboutTotals(sdk: EvoSDK, repo: RepoRef, network: Network): Promise<AboutTotals> {
   const [releases, gitPacks] = await Promise.all([
     readReleaseTotal(sdk, repo, network),
-    sessionCached(`${GIT_PACK_BYTES}${repoKey(repo)}:${network}`, TOTALS_TTL_MS, () => readRepoPackBytes(sdk, repo)).catch(() => null),
+    readPackBytes(sdk, repo, network).catch(() => null),
   ])
   return { releases, gitPacks }
+}
+
+/** {@link readAboutTotals}'s repo size alone, from the same cache entry. */
+export function readPackBytes(sdk: EvoSDK, repo: RepoRef, network: Network): Promise<RepoPackBytes> {
+  return sessionCached(`${GIT_PACK_BYTES}${repoKey(repo)}:${network}`, TOTALS_TTL_MS, () => readRepoPackBytes(sdk, repo))
 }
 
 /** A member's decrypted release list of a private repo, kept for the session as the releases list's own entry. */

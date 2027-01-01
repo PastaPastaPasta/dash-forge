@@ -11,13 +11,15 @@
 import { useEffect, useState } from 'react'
 import { FileText, GitBranch } from 'lucide-react'
 import { FileList } from '@/components/repo/file-list'
+import { LatestCommit } from '@/components/repo/latest-commit'
 import { MarkdownView } from '@/components/markdown-view'
 import { Oid } from '@/components/ui/oid'
 import { LoadingBlock, useRetryAttempt, useSlow } from '@/components/ui/states'
 import { ACTIVE_NETWORK } from '@/lib/constants'
 import { timeAgo } from '@/lib/view/format'
 import { dropRootAlias, dropRootCache, readRootCache, type CachedRoot } from '@/lib/view/root-cache'
-import type { RepoHome } from '@/lib/view'
+import type { FirstRoot } from '@/lib/view/first-root'
+import type { RepoHome, TreeEntry } from '@/lib/view'
 import type { RepoAddress } from '@/hooks/use-query-param'
 
 /**
@@ -118,17 +120,10 @@ export function CachedRootView({ preview, addr, refParam, onRetry }: { preview: 
   if (preview.retired) return <LoadingBlock label="Reading root tree" onRetry={onRetry} />
   return (
     <div className="space-y-4" data-testid="root-cached" aria-busy="true">
-      <div className="flex flex-wrap items-center gap-2 text-dense text-anvil-500 dark:text-anvil-400">
-        <span className="mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-anvil-200 px-3 text-dense font-medium text-anvil-600 coarse:h-11 dark:border-anvil-750 dark:text-anvil-300">
-          <GitBranch className="h-3.5 w-3.5" aria-hidden />
-          <span className="max-w-[180px] truncate font-mono">{entry.refName}</span>
-        </span>
-        <span aria-hidden className="ml-auto h-8 w-full coarse:h-11 sm:w-56" />
-      </div>
-      <FileList
+      <RootListFrame
+        refName={entry.refName}
         entries={entry.entries}
         addr={addr}
-        basePath=""
         refParam={refParam}
         header={
           <div className="flex min-h-11 items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense dark:border-anvil-800 dark:bg-anvil-900">
@@ -143,8 +138,6 @@ export function CachedRootView({ preview, addr, refParam, onRetry }: { preview: 
           </div>
         }
       />
-      {/* Clone's folded header, on a phone (PhoneCloneBox). */}
-      <div aria-hidden className="h-[2.875rem] lg:hidden" />
       {entry.readme ? (
         <section aria-label="README" className="overflow-hidden rounded-lg border border-anvil-200 dark:border-anvil-800">
           <div className="flex items-center gap-2 border-b border-anvil-200 bg-anvil-50 px-4 py-2 text-dense font-medium dark:border-anvil-800 dark:bg-anvil-900">
@@ -160,6 +153,34 @@ export function CachedRootView({ preview, addr, refParam, onRetry }: { preview: 
           </div>
         </section>
       ) : null}
+    </div>
+  )
+}
+
+/** The ref bar and root list a page shows before its code can be browsed: no working ref switcher, no commit column. */
+function RootListFrame({ refName, entries, addr, refParam, header }: { refName: string; entries: readonly TreeEntry[]; addr: RepoAddress; refParam: string; header: JSX.Element }): JSX.Element {
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-dense text-anvil-500 dark:text-anvil-400">
+        <span className="mr-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-anvil-200 px-3 text-dense font-medium text-anvil-600 coarse:h-11 dark:border-anvil-750 dark:text-anvil-300">
+          <GitBranch className="h-3.5 w-3.5" aria-hidden />
+          <span className="max-w-[180px] truncate font-mono">{refName}</span>
+        </span>
+        <span aria-hidden className="ml-auto h-8 w-full coarse:h-11 sm:w-56" />
+      </div>
+      <FileList entries={entries} addr={addr} basePath="" refParam={refParam} header={header} />
+      {/* Clone's folded header, on a phone (PhoneCloneBox). */}
+      <div aria-hidden className="h-[2.875rem] lg:hidden" />
+    </>
+  )
+}
+
+/** The branch's current files, read from its last push alone (`lib/view/first-root.ts`) while the rest of the page loads. */
+export function FirstRootView({ root, refName, addr, refParam }: { root: FirstRoot; refName: string; addr: RepoAddress; refParam: string }): JSX.Element {
+  return (
+    <div className="space-y-4" data-testid="root-first" aria-busy="true">
+      <RootListFrame refName={refName} entries={root.entries} addr={addr} refParam={refParam} header={<LatestCommit reader={root.reader} tipOid={root.tip} addr={addr} known={root.commit} />} />
+      <LoadingBlock label="Reading README and history" />
     </div>
   )
 }

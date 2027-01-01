@@ -462,12 +462,28 @@ describe('an issue or PR list reads the default branch alone, not every ref', ()
     expect(early).not.toHaveBeenCalled()
   })
 
-  it('a list page and its browse context leave the store a base: the next read asks for the delta only', async () => {
+  it('the pack list reads no other timeline on', async () => {
     const { sdk, calls } = fakeSdk(fixture(250))
     await listHome(sdk)
+    calls.length = 0
     expect(await readBrowseManifests(sdk, REF, { network: 'devnet' })).toHaveLength(1)
-    // The pack list does not wait for the other timelines, but it starts them.
     await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(calls).toEqual([])
+  })
+
+  it('the repo home opens on its default branch, then reads the other refs: the next read asks for the delta only', async () => {
+    const store = fixture(250)
+    store.CORE!.refUpdate!.push(branch('refs/heads/dev'))
+    const { sdk, calls } = fakeSdk(store)
+    const shown: { calls: number; branches: string[]; pending?: true }[] = []
+    const home = await loadRepoHome(sdk, { network: 'devnet', owner: OWNER, name: 'demo' }, undefined, {
+      refs: 'first',
+      early: (h) => shown.push({ calls: calls.filter((c) => c === 'query:refUpdate').length, branches: h.branches.map((b) => b.refName), pending: h.refsPending }),
+    })
+    expect(shown).toEqual([{ calls: 1, branches: ['refs/heads/main'], pending: true }])
+    expect(home?.branches.map((b) => b.refName)).toContain('refs/heads/dev')
+    expect(home?.refsPending).toBeUndefined()
+    expect(home?.refsPartial).toBeUndefined()
     calls.length = 0
     expect((await readRepoChrome(sdk, FORGE, OWNER, 'demo', 'devnet'))?.read?.whole).toBe(true)
     expect(calls).toEqual(['composite:repo'])

@@ -11,12 +11,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { usePathname, useSearchParams } from '@/hooks/use-route'
-import { Check, ChevronDown, GitBranch, GitCommit, Search, Tag } from 'lucide-react'
+import { Check, ChevronDown, GitBranch, GitCommit, Loader2, Search, Tag } from 'lucide-react'
 import type { RepoHome, SelectedRef } from '@/lib/view'
 import { branchParam, findBranch, isLive, matchesRefQuery, refParamFor, splitRefPath } from '@/lib/view'
 import { compareRefNames, compareTagNames } from '@/lib/repo'
 import { repoHref, type RepoAddress } from '@/hooks/use-query-param'
-import { buttonClass } from '@/components/ui/button'
+import { Button, buttonClass } from '@/components/ui/button'
 import { EmptyState, LoadingBlock } from '@/components/ui/states'
 import { SEALED_PARAMS } from '@/lib/view/private-nav'
 import { cn } from '@/lib/utils'
@@ -50,6 +50,7 @@ export function RefSwitcher({
   path,
   keep,
   pick,
+  onRetry,
 }: {
   home: RepoHome
   addr: RepoAddress
@@ -60,6 +61,8 @@ export function RefSwitcher({
   /** Other params to preserve across a switch (code search's `query`). */
   keep?: Readonly<Record<string, string>>
   pick?: RefPick
+  /** Reads the repo again, when its other refs could not be read (`refsFailed`). */
+  onRetry?: () => void
 }): JSX.Element {
   const pathname = usePathname()
   const router = useRouter()
@@ -285,7 +288,20 @@ export function RefSwitcher({
                 </Link>
               ) : null}
             </div>
-            {count === 0 ? (
+            {home.refsFailed ? (
+              <p role="status" className="flex items-center justify-between gap-2 px-3 py-2 text-dense text-anvil-600 dark:text-anvil-300">
+                Couldn&apos;t load the other branches and tags.
+                {onRetry !== undefined ? (
+                  <Button size="sm" onClick={onRetry}>
+                    Try again
+                  </Button>
+                ) : null}
+              </p>
+            ) : home.refsPending ? (
+              <p role="status" className="flex items-center gap-2 px-3 py-2 text-dense text-anvil-500 dark:text-anvil-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> Loading the other branches and tags…
+              </p>
+            ) : count === 0 ? (
               <p className="px-3 py-2 text-dense text-anvil-500 dark:text-anvil-400">No branch or tag matches &ldquo;{query}&rdquo;.</p>
             ) : null}
             {pick !== undefined ? null : (

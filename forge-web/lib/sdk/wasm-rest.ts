@@ -14,6 +14,7 @@
  * browser was before the split.
  */
 
+import { pageReading } from '../page-reads'
 import { downloadFailure, fetchAndCompile } from './wasm-fetch'
 
 /** One file of the rest: where it is, and the SDK's note that it is in. */
@@ -30,6 +31,8 @@ interface Rest {
 /** How long the network must be quiet before the rest starts downloading, and the longest it is put off. */
 const QUIET_MS = 2_000
 const QUIET_MAX_MS = 15_000
+/** The longest it waits for a page that is still reading what it shows ({@link pageReading}). */
+const READS_MAX_MS = 60_000
 /** Waits before each new try of a failed download. */
 const RETRY_MS: readonly number[] = [2_000, 8_000]
 
@@ -170,15 +173,18 @@ export async function attachRest(exports: object, urls: readonly (string | URL)[
 }
 
 /**
- * Load the rest once no request has finished for {@link QUIET_MS}, or after {@link QUIET_MAX_MS}: the
- * download must not compete with the page's own. Left alone on a connection asked to save data, where
+ * Load the rest once no request has finished for {@link QUIET_MS}, or after {@link QUIET_MAX_MS}, and not
+ * while the page is still reading what it shows: the download must not compete with the page's own. Left alone on a connection asked to save data, where
  * it loads when it is needed.
  */
 export function loadRestWhenQuiet(): void {
   if (loaded() || typeof window === 'undefined' || typeof PerformanceObserver === 'undefined') return
   const connection = (navigator as { connection?: { saveData?: boolean } }).connection
   if (connection?.saveData === true) return
+  const began = Date.now()
+  const putOff = (): boolean => pageReading() && Date.now() - began < READS_MAX_MS
   let timer: ReturnType<typeof setTimeout> | undefined
+  let latest: ReturnType<typeof setTimeout> | undefined
   const start = (): void => {
     clearTimeout(timer)
     clearTimeout(latest)
@@ -187,9 +193,12 @@ export function loadRestWhenQuiet(): void {
   }
   const arm = (): void => {
     clearTimeout(timer)
-    timer = setTimeout(start, QUIET_MS)
+    timer = setTimeout(() => (putOff() ? arm() : start()), QUIET_MS)
   }
-  const latest = setTimeout(start, QUIET_MAX_MS)
+  const armLatest = (): void => {
+    latest = setTimeout(() => (putOff() ? armLatest() : start()), QUIET_MAX_MS)
+  }
+  armLatest()
   const observer = new PerformanceObserver(arm)
   observer.observe({ type: 'resource' })
   arm()

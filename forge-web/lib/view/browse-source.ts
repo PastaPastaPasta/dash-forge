@@ -453,7 +453,7 @@ export class PackSkippedError extends PackUnavailableError {
  * repo's conversion facts, and the published keys it holds (`repo.published`). Null for a repo
  * never made public (and a private one: its session opens everything).
  */
-function convertedReads(repo: RepoRef): { readonly conversion: Conversion; readonly keys: PrivateSession | undefined } | null {
+export function convertedReads(repo: RepoRef): { readonly conversion: Conversion; readonly keys: PrivateSession | undefined } | null {
   if (repo.visibility !== 'public' || repo.session !== undefined) return null
   const conversion = knownConversion(repo.repoId) ?? null
   return conversion === null ? null : { conversion, keys: repo.published }
@@ -822,9 +822,11 @@ type OnServed = (uri: string, failed: readonly string[]) => void
  * are widened to the aligned {@link COALESCE_BLOCK}-byte span around them, and every later range
  * inside a span already asked for is answered from it: a history walk through a 27 MB pack cost
  * one request per 256 KiB, a quarter as many this way. Smaller reads (one object) stay exact, so a
- * file view does not download a mebibyte per object.
+ * file view does not download a mebibyte per object, except in a pack of at most {@link WHOLE_PACK_MAX}.
  */
 const COALESCE_MIN = 128 * 1024
+/** A pack no larger than this is read whole at its first range: the next range would cost a round trip, this less. */
+const WHOLE_PACK_MAX = 256 * 1024
 const COALESCE_BLOCK = 1024 * 1024
 /** Bytes of coalesced spans kept (least recently used dropped first). */
 const COALESCED_BYTES_KEPT = 32 * 1024 * 1024
@@ -895,7 +897,7 @@ async function fetchExternalRange(
   const index = Math.floor(start / COALESCE_BLOCK)
   const inOneSpan = manifest.sizeBytes > 0 && end <= manifest.sizeBytes && Math.floor((end - 1) / COALESCE_BLOCK) === index
   const key = spanKey(manifest, index)
-  if (inOneSpan && (end - start >= COALESCE_MIN || coalescedSpans.has(key))) {
+  if (inOneSpan && (end - start >= COALESCE_MIN || (manifest.sizeBytes <= WHOLE_PACK_MAX && end - start < manifest.sizeBytes) || coalescedSpans.has(key))) {
     // A span no mirror served whole: the exact range, asked for on its own (the failed URLs are
     // already marked, so it costs little more than before).
     const span = await coalescedSpan(manifest, index, gateways).read.catch(() => null)
@@ -2353,7 +2355,7 @@ const OPENED_FRAGMENTS_KEPT = 8
  * A whole index fragment: kept from an earlier visit, else downloaded and kept, its progress shown
  * on the code pages of `progressKey` (the repo viewed: a fork reads its parent's index).
  */
-async function wholeFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest, progressKey: string): Promise<ObjectLocator> {
+export async function wholeFragment(sdk: EvoSDK, repo: RepoRef, m: PackManifest, progressKey: string): Promise<ObjectLocator> {
   const key = progressKey
   try {
     // Fragments are content-addressed: a verified copy from an earlier visit is reused
@@ -2550,14 +2552,19 @@ async function publishedLocator(
       ranges && m.sizeBytes >= RANGED_INDEX_MIN_BYTES && rangeable(m, peerRangedCandidate(m) && (await peerUp)) ? openFragment(sdk, repo, m) : wholeFragment(sdk, repo, m, progressKey)
     let locator: ObjectLocator
     try {
-      const loaded = await Promise.all(
-        ordered.map((m) =>
+      // The largest is asked for first: it takes the longest, and would else wait for a free slot
+      // behind a dozen small ones from the same host.
+      const started = new Map<PackManifest, Promise<ObjectLocator | RangedLocator | null>>()
+      for (const m of [...ordered].sort((x, y) => y.sizeBytes - x.sizeBytes)) {
+        started.set(
+          m,
           load(m).catch((e: unknown) => {
             if (e instanceof PackSkippedError && inConvertedRepo) return null
             throw e
           }),
-        ),
-      )
+        )
+      }
+      const loaded = await Promise.all(ordered.map((m) => started.get(m)!))
       const kept = ordered.filter((_, i) => loaded[i] !== null)
       let parts = loaded.filter((p): p is ObjectLocator | RangedLocator => p !== null)
       if (parts.length === 0) return null

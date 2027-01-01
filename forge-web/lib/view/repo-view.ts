@@ -41,6 +41,7 @@ import {
 import { normalizeRepoName } from '../rules/v2'
 import { isHiddenRepo } from './curation'
 import { homographSafe, prefetchDpnsNames, seedFromDomains } from './dpns'
+import { pageReadsDone } from '../page-reads'
 import { isPublicRef } from './refs'
 import { noteRepoGateways } from './storage-status'
 import type { HomeStage } from './home-progress'
@@ -99,11 +100,13 @@ export interface RepoHome {
    */
   readonly refsPartial?: true
   /**
-   * The refs are still being read: an issue or PR list's home, shown while its default branch's
-   * history reads (`loadRepoHome`'s `early`). `branches` and `tags` are empty; nothing that needs a
-   * tip reads from it.
+   * The refs are still being read (`loadRepoHome`'s `early`): an issue or PR list's home, shown while
+   * its default branch's history reads (`branches` and `tags` are empty; nothing that needs a tip
+   * reads from it), or the repo home's, whose default branch is in `branches` while the others read.
    */
   readonly refsPending?: true
+  /** With `refsPending`: the read of the other refs failed, and the page says so where it lists them. */
+  readonly refsFailed?: true
   /**
    * A public repo: whether it has members-only ref updates (`members-branches.ts`), which anyone
    * may know, never how many (DESIGN §10). Absent when this read did not see the ref rows.
@@ -134,9 +137,10 @@ function hiddenHome(repo: RepoRef, v2: RepoDoc): RepoHome {
 /**
  * Which refs a home resolves: `all` (every branch and tag), or `default` (the default branch
  * alone, when the repo's ref updates are past one page: the issue and PR lists, which show no
- * other ref, then skip reading the whole history, 8 requests on the dash mirror).
+ * other ref, then skip reading the whole history, 8 requests on the dash mirror), or `first` (every
+ * ref, the default branch told first: the repo home, which opens on that branch).
  */
-export type RepoHomeRefs = 'all' | 'default'
+export type RepoHomeRefs = 'all' | 'default' | 'first'
 
 /**
  * How the viewer reads a private repo: `signed-out` and `outsider` see only what is public
@@ -240,6 +244,7 @@ export async function loadRepoHome(
      * With `refs: 'default'`: told a public repo's home without its refs (`refsPending`) as soon as
      * its config is in, when the default branch needs a read of its own, so a page that shows no
      * ref (the issue and PR lists) can start its reads then rather than after that branch's history.
+     * With `refs: 'first'`: told the home with that branch once it is read, before every other ref is.
      */
     readonly early?: (home: RepoHome) => void
   } = {},
@@ -284,8 +289,20 @@ export async function loadRepoHome(
       else seedFromDomains(params.network, [ownerId], chrome.ownerDomains)
       if (chrome.read !== null) {
         onResolved(chrome.repo)
-        const listed = refs === 'default' && !chrome.read.whole ? await listHome(chrome, chrome.read, chrome.repo.visibility === 'public' ? early : undefined) : null
-        return listed ?? homeFromTimelines(chrome, await chrome.read.all())
+        const { read } = chrome
+        if (refs === 'default' && !read.whole) {
+          const listed = await listHome(chrome, read, chrome.repo.visibility === 'public' ? early : undefined)
+          if (listed !== null) return listed
+        }
+        if (refs === 'first' && early !== undefined && !read.refsWhole) {
+          const first = await listHome(chrome, read)
+          if (first !== null) {
+            early({ ...first, refsPending: true })
+            // The other refs (every ref update of the repo) would share the connection with its files.
+            await pageReadsDone({ of: 'content', maxMs: OTHER_REFS_AFTER_MS })
+          }
+        }
+        return homeFromTimelines(chrome, await read.all())
       }
       return composeHome(sdk, chrome.repo, chrome.doc, onResolved, chrome.starCount)
     }
@@ -296,6 +313,9 @@ export async function loadRepoHome(
   if (isHiddenRepo(resolved.repo.repoId, resolved.repo.ownerId)) return hiddenHome(resolved.repo, resolved.doc)
   return composeHome(sdk, resolved.repo, resolved.doc, onResolved)
 }
+
+/** How long the repo home's other branches and tags wait for the files it shows first. */
+const OTHER_REFS_AFTER_MS = 20_000
 
 /** A public repo's home from its chrome read and complete timelines (no further request). */
 function homeFromTimelines(chrome: RepoChrome, timelines: RepoTimelines): RepoHome {

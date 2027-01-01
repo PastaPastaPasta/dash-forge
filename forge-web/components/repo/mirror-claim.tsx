@@ -119,7 +119,7 @@ export function MirrorClaim({ home }: { home: RepoHome }): JSX.Element | null {
     )
   }
   const vouched = check?.backlink.kind === 'listed'
-  const updated = lastUpdated(home)
+  const updated = home.refsPending ? 0 : lastUpdated(home)
   const lines = check === null ? [] : [{ ...backlinkLine(check.backlink, source.label), testId: 'mirror-check-backlink' }, ...(check.head !== null && head !== null ? [{ ...headLine(check.head, head.branch), testId: 'mirror-check-head' }] : [])]
 
   return (

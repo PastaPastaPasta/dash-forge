@@ -10,6 +10,7 @@ import { parseItemNumber, useParam, useRepoAddress } from '@/hooks/use-query-par
 
 export function PullClient(): JSX.Element {
   const created = useParam('created') !== ''
+  const tab = useParam('tab')
   const opened = useRef<string | null>(null)
   const addr = useRepoAddress()
   const number = parseItemNumber(useParam('number'))
@@ -31,7 +32,8 @@ export function PullClient(): JSX.Element {
     },
   }
   return (
-    <RepoScaffold addr={addr} rail={false} reads={reads}>
+    // The Files tab is the diff: its repo's index starts with the PR, not after it.
+    <RepoScaffold addr={addr} rail={false} browse={tab === 'files'} reads={reads}>
       {(home, reloadHome) => {
         opened.current = key
         return upstreamRaw !== '' ? <UpstreamRedirect home={home} addr={addr} upstream={upstream} /> : <PullContent key={key} home={home} addr={addr} number={number} reloadHome={reloadHome} />
