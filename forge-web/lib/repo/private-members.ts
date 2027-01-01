@@ -38,6 +38,8 @@ import {
   type SealOffMarker,
   TooLargeError,
 } from '../private'
+import { dgNetworkFlags, shellWord } from '../view/repo-commands'
+import { isNoAnswer } from '../view/write-errors'
 import { RoleOracle, type Membership, type Role } from '../rules/v2'
 import { WRITER_ROLE_CODE, botsOf } from '../rules/roles'
 import { contractHasProperty } from './contract-shape'
@@ -45,6 +47,7 @@ import {
   ConsensusRefusal,
   DUPLICATE_UNIQUE_CODE,
   GATE_REFUSED_CODE,
+  UnconfirmedWriteError,
   createDocumentIdempotent,
   previewCreate,
   previewDelete,
@@ -1173,7 +1176,8 @@ async function joinsWithKey(c: PrivateWriteContext, session: PrivateSession, mem
   const epoch = r.currentEpoch
   if (epoch === null || !r.keys.has(epoch) || currentBurned(r)) return false
   const id = decodeIdentifier(memberId)
-  if (!(r.repair?.nonMembers ?? []).some((m) => bytesEqual(m, id))) return false
+  const outside = r.repair?.nonMembers ?? []
+  if (outside.length !== 1 || !bytesEqual(outside[0]!, id)) return false
   const holders = new Set(session.members.filter((m) => holdsMembersKey(m.role)).map((m) => m.identity))
   if (session.wraps.some((w) => w.row.epoch >= epoch && !bytesEqual(w.row.memberId, id) && !holders.has(base58Encode(w.row.memberId)))) return false
   const own = ownWrapOf(session, c.auth.identityId, memberId, epoch)
@@ -1280,19 +1284,117 @@ export function removalEffect(members: readonly Membership[], memberId: string, 
   return role === 'maintainer' ? 'rotate-keep' : 'none'
 }
 
-/** A rotation error after the membership was deleted: the Remove button is gone by then. */
-function afterRevoke(e: unknown): Error {
-  if (e instanceof MembersUnsettledError) {
-    return new PrivateMembersError("the member was removed, but the key wasn't rotated because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.", 'E310')
+/** Memberships just deleted, dropped from every read after (see `loadPrivateSession`). */
+type Dropped = readonly { readonly identity: string; readonly role?: Role }[]
+
+/** An error's message as the reason inside another sentence. */
+export const reasonOf = (e: unknown): string =>
+  (e instanceof MembersUnsettledError ? 'the member list is still changing on Platform' : isNoAnswer(e) ? "Dash Platform didn't answer" : e instanceof Error ? e.message : String(e)).replace(/\.$/, '')
+
+/** What a removal did, for its errors: `stays` for someone who keeps another role (a Bot included). */
+const removed = (stays: boolean): string => (stays ? 'their Maintain access was removed' : 'the member was removed')
+
+/**
+ * The epoch written under now, when its key is not the one `left` held: newer than `held`, the
+ * current one before they were removed. Null when it has not changed, is closed or still sits with
+ * someone outside, and when `held` is unknown. Someone who left (`excluded`) must have no copy of
+ * it at all.
+ */
+async function changedEpoch(c: PrivateWriteContext, held: number | null, excluded: readonly string[], drop: Dropped): Promise<number | null> {
+  return withFreshSession(
+    c,
+    async (s) => {
+      const now = s.resolution.writeEpoch
+      if (now === null || held === null || now <= held) return null
+      return s.wraps.some((w) => w.row.epoch === now && excluded.includes(base58Encode(w.row.memberId))) ? null : now
+    },
+    drop,
+  )
+}
+
+/**
+ * The error of a removal whose rotation failed after the membership was deleted (the Remove button
+ * is gone by then). Repair is named only when it would rotate; `left`: they hold no key role now.
+ */
+async function afterRevoke(c: PrivateWriteContext, e: unknown, drop: Dropped, stays: boolean, left: boolean): Promise<Error> {
+  const repairs = await withFreshSession(
+    c,
+    async (s) => {
+      const plan = planRepair(s, c.auth.identityId, c.repo.forge)
+      return plan !== null && (plan.rotate.length > 0 || plan.burned)
+    },
+    drop,
+  ).catch(() => false)
+  if (repairs) {
+    return new PrivateMembersError(
+      e instanceof MembersUnsettledError
+        ? `${removed(stays)}, but the key wasn't rotated because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.`
+        : `${removed(stays)}, but the key was not rotated yet (${reasonOf(e)}). Open Repair on the repo page to finish.`,
+      'E310',
+    )
   }
-  const reason = e instanceof Error ? e.message : String(e)
-  return new PrivateMembersError(`the member was removed, but the key was not rotated yet (${reason}). Open Repair on the repo page to finish.`, 'E310')
+  return new PrivateMembersError(
+    `${removed(stays)}, but the key change wasn't confirmed (${reasonOf(e)})${left ? ', so they may still read what is written next' : ''}. ${rotateByHand(c.repo)}.`,
+    'E310',
+  )
+}
+
+/** How to change the key by hand, for when it is not known whether Repair would. */
+export const rotateByHand = (repo: RepoRef): string =>
+  `Before you write anything new, run \`dg repo keys rotate ${shellWord(`${repo.ownerId}/${repo.name}`)} ${dgNetworkFlags()}\``
+
+/** Platform's refusal of a delete whose document does not exist. */
+const DOCUMENT_NOT_FOUND_CODE = 40101
+
+/**
+ * Delete the membership; returns once it is gone. A delete that failed may still have landed, and
+ * then the key must change all the same: its error is passed on as it is only while the list still
+ * shows them (or a refusal, when no list can be read). A refusal because there is nothing to delete
+ * means that it landed. Finding no membership to delete sent nothing: the list decides then too.
+ * `keyed`: the key changes after it.
+ */
+async function deleteMembership(c: PrivateWriteContext, memberId: string, role: Role, keyed: boolean, stays: boolean): Promise<void> {
+  try {
+    const { actualCredits } = await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)
+    if (actualCredits === 0) throw new UnconfirmedWriteError('')
+  } catch (e) {
+    const sent = e instanceof UnconfirmedWriteError || (e instanceof ConsensusRefusal && e.code === DOCUMENT_NOT_FOUND_CODE)
+    for (let i = 0; i < POLL_ATTEMPTS; i++) {
+      if (i > 0) await sleep(POLL_MS)
+      invalidateMembers(c.repo, c.network)
+      const rows = await readMemberships(c.sdk, c.repo).catch(() => null)
+      if (rows === null) continue
+      if (!holds(rows, memberId, role)) return
+      if (!sent) throw e
+    }
+    if (!sent && e instanceof ConsensusRefusal) throw e
+    // (as unconfirmed, the dialog checks again by itself, which finishes the removal and its key change)
+    throw new UnconfirmedWriteError(
+      e instanceof UnconfirmedWriteError ? e.documentId : '',
+      `The removal isn't confirmed (${sent ? 'not yet visible on Platform' : reasonOf(e)})${
+        keyed
+          ? `, and the key hasn't changed yet. Check again from here to finish both. If they are no longer listed${stays ? ' with Maintain access' : ''}, finish the key change instead. ${rotateByHand(c.repo)}.`
+          : '. Check again from here to finish it.'
+      }`,
+    )
+  }
+}
+
+/** The error of a removal that landed with its key change: only the repair check after it is left. */
+function notSharedYet(e: unknown, stays: boolean): Error {
+  return new PrivateMembersError(
+    e instanceof MembersUnsettledError
+      ? `${removed(stays)} and the key was rotated, but it wasn't shared with everyone yet because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.`
+      : `${removed(stays)} and the key was rotated, but the check after it didn't finish (${reasonOf(e)}). If the repo page shows Repair, run it.`,
+    'E310',
+  )
 }
 
 /**
  * Remove a member's role (owner only) and rotate as {@link removalEffect} says (§5.5): delete the
  * membership, wait until the list no longer shows it, then {@link rotateRepoKey}, excluding them
- * explicitly when they left. Returns the new epoch, or null when no rotation was needed.
+ * explicitly when they left. Returns the new epoch, or null when no rotation was needed. A
+ * removal that needed one never returns without a changed key: it throws, saying what is left to do.
  */
 export async function removePrivateMember(
   c: PrivateWriteContext,
@@ -1310,7 +1412,7 @@ export async function removePrivateMember(
   // epochs that stays ({@link epochsToReanchor}) first, so no kept epoch falls back.
   // The rotation after the delete chains from the epoch that stays current: refuse now, before
   // anything is deleted, when this browser cannot read it (a maintainer who holds it must remove).
-  await withFreshSession(c, async (s) => {
+  const planned = await withFreshSession(c, async (s): Promise<{ readonly effect: RemovalEffect; readonly held: number | null; readonly stays: boolean }> => {
     if (role === 'maintainer' && memberId === c.auth.identityId) {
       const mine = epochsAnchoredBy(s, memberId)
       if (mine.length > 0) {
@@ -1321,8 +1423,9 @@ export async function removePrivateMember(
       }
     }
     const effect = removalEffect(s.members, memberId, role)
-    if (effect === 'none') return
     const kept = chainFrom(s, memberId, role)
+    const plan = { effect, held: kept, stays: s.members.some((m) => m.identity === memberId && m.role !== role) }
+    if (effect === 'none') return plan
     if (kept !== null && !s.resolution.keys.has(kept)) {
       const holders = role === 'maintainer' ? vanishing(s, memberId).holders.filter((h) => h !== c.auth.identityId) : []
       throw new PrivateMembersError(
@@ -1351,6 +1454,7 @@ export async function removePrivateMember(
         )
       }
     }
+    return plan
   })
   let before: number | undefined
   if (role === 'maintainer') {
@@ -1369,46 +1473,61 @@ export async function removePrivateMember(
       await sleep(POLL_MS)
     }
   }
-  await revokeMembershipDoc(c.sdk, c.auth, c.repo, memberId, role)
+  await deleteMembership(c, memberId, role, planned.effect !== 'none', planned.stays)
   onStep?.({ kind: 'deleted' })
   onStep?.({ kind: 'waiting', what: 'the member list to drop them' })
-  const rows = await waitForMembers(c, (r) => !holds(r, memberId, role))
-  const effect = removalEffect([...rows, { identity: memberId, role, createdAt: 0 }], memberId, role)
-  if (effect === 'none') return null
-  // A lagging node may still list the deleted role: every read from here on drops it.
+  // The delete landed: a list that cannot be read, or still shows them, must not keep the key from
+  // changing. Every read from here on drops the deleted role, which a lagging node may still list.
   // (only the row removed: a Bot row they keep is a bot still, and gets its post key from the rotation)
   const drop = [{ identity: memberId, role }]
-  let epoch: number | null = null
+  // What the change does to the key is what was planned before it, or more when the list now says
+  // so: a node may answer for the deleted role and still list another one they lost before.
+  const effect = await waitForMembers(c, (rows) => !holds(rows, memberId, role)).then(
+    (rows) => {
+      const now = removalEffect([...rows, { identity: memberId, role, createdAt: 0 }], memberId, role)
+      return now === 'none' || planned.effect === 'rotate-exclude' ? planned.effect : now
+    },
+    (e: unknown) => {
+      if (planned.effect === 'none' && holdsMembersKey(role)) throw e
+      return planned.effect
+    },
+  )
+  if (effect === 'none') return null
+  const left = effect === 'rotate-exclude'
+  const exclude = left ? [memberId] : []
+  // Whether a rotation of this removal ran to its end: it sent the bots their post keys then.
+  let ownRotation = true
+  const share = (): Promise<void> => runRepair(c, `${intent}:repair`, onStep, drop, false, !ownRotation)
+  let epoch: number
   try {
-    epoch = await rotateRepoKey(c, effect === 'rotate-exclude' ? [memberId] : [], intent, onStep, drop, before)
+    epoch = await rotateRepoKey(c, exclude, intent, onStep, drop, before)
   } catch (e) {
-    // The membership is gone; the key must still move. The repair check rotates when the removed
-    // member still holds the current key (a lost rotation already ran it). If that fails too, the
-    // page's Repair finishes it. An outcome the owner must see (lost, pre-empted, mismatch) is
-    // reported after the repair, never swallowed.
+    // The membership is gone; the key must still change. Unless it is another one by now, it is
+    // rotated once more here. An outcome that stands (another maintainer's key won) is reported
+    // after it, never swallowed.
     const outcome = e instanceof PrivateMembersError ? e.outcome : undefined
-    if (outcome !== 'lost') {
-      onStep?.({ kind: 'waiting', what: 'the repair check after a failed rotation' })
-      try {
-        await runRepair(c, `${intent}:repair`, onStep, drop)
-      } catch {
-        throw afterRevoke(e)
-      }
+    onStep?.({ kind: 'waiting', what: 'a second try at the key change' })
+    const held = before ?? planned.held
+    try {
+      const standing = await changedEpoch(c, held, exclude, drop)
+      ownRotation = standing === null
+      epoch = standing ?? (await rotateRepoKey(c, exclude, `${intent}:again`, onStep, drop, before))
+    } catch (again) {
+      if ((await changedEpoch(c, held, exclude, drop).catch(() => null)) === null) throw await afterRevoke(c, e, drop, planned.stays, left)
+      // the key is another one after all: another maintainer's (say so), or ours with a last step left
+      throw again instanceof PrivateMembersError && again.outcome !== undefined ? again : notSharedYet(again, planned.stays)
     }
-    if (outcome !== undefined) throw e
-    return null
+    if (outcome !== undefined && !ownRotation) {
+      await share().catch(() => undefined)
+      throw e
+    }
   }
   // Once more, the repair check (§5.6): a concurrent rotation that lost, or one by a maintainer
-  // who did not exclude this member, shows up here and is fixed now. The rotation sent the bots
-  // their post keys already.
+  // who did not exclude this member, shows up here and is fixed now.
   try {
-    await runRepair(c, `${intent}:repair`, onStep, drop, false, false)
+    await share()
   } catch (e) {
-    // the removal and the rotation both landed: only the last key shares are left
-    if (e instanceof MembersUnsettledError) {
-      throw new PrivateMembersError("the member was removed and the key was rotated, but it wasn't shared with everyone yet because the member list is still changing on Platform. Open Repair on the repo page in a minute to finish.", 'E310')
-    }
-    throw e
+    throw notSharedYet(e, planned.stays)
   }
   return epoch
 }

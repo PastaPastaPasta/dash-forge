@@ -197,6 +197,23 @@ function mockSdk(rows: Record<string, Record<string, unknown>[]>): EvoSDK {
 // ---------------------------------------------------------------------------
 
 describe('the private session', () => {
+  it.each([['number', (h: number) => h], ['bigint', BigInt], ['string', String]] as const)(
+    "reads a wrap's block height as a %s: one a former maintainer posted in advance asks for no key change",
+    async (_, as) => {
+      const w = await world()
+      await rotate(w)
+      const posted = (h: number) => ({ ...wrapDoc(CAROL, CAROL, 1, h), $createdAtBlockHeight: as(h) })
+      w.wraps.push(posted(50))
+      const early = await sessionFor(w, ALICE)
+      expect(early.resolution.repair?.rotate).toBe(false)
+      expect(early.resolution.writeEpoch).toBe(1)
+      w.wraps.push(posted(150))
+      const late = await sessionFor(w, ALICE)
+      expect(late.resolution.repair?.nonMembers.map(b58)).toEqual([b58(CAROL)])
+      expect(late.resolution.writeEpoch).toBeNull()
+    },
+  )
+
   it('resolves epochs, reads its own wraps, and opens the config timeline', async () => {
     const w = await world()
     const s = await sessionFor(w, BOB)

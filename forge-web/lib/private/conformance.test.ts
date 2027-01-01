@@ -206,7 +206,7 @@ const SHAPES: Readonly<Record<string, Shape>> = {
     ...leafFields('repoId', 'reader', 'idEncoding'),
     memberships: each(leaves('identity', 'role', 'createdAt')),
     configs: each(leaves('id', 'owner', 'epoch', 'createdAtBlockHeight', 'createdAt', 'enc')),
-    wraps: each(leaves('id', 'owner', 'memberId', 'epoch', 'recipientKeyId', 'keyEnabled', 'key')),
+    wraps: each(leaves('id', 'owner', 'memberId', 'epoch', 'createdAtBlockHeight', 'recipientKeyId', 'keyEnabled', 'key')),
     contentQueries: each(leaves('epoch', 'createdAtBlockHeight', 'owner')),
     manifestQueries: each(leaves('headerEpoch', 'createdAtBlockHeight', 'owner')),
   }),
@@ -1074,6 +1074,7 @@ async function runEpoch(inp: Obj): Promise<Json> {
       epoch,
       recipientKeyId: num(w, 'recipientKeyId'),
       keyEnabled: w['keyEnabled'] === true,
+      ...('createdAtBlockHeight' in w ? { createdAtBlockHeight: num(w, 'createdAtBlockHeight') } : {}),
       keys: 'key' in w ? await EpochKeys.import(repoId, epoch, hex(w, 'key')) : undefined,
     })
   }

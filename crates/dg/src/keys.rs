@@ -96,7 +96,7 @@ fn alert_text(a: &Alert) -> String {
             format!("rotation required: epoch {epoch} is burned")
         }
         Alert::RotationRequired { epoch, members } => format!(
-            "rotation required: epoch {epoch} is still wrapped to {} (not a member)",
+            "rotation required: epoch {epoch} is still held by {} (not a member)",
             members
                 .iter()
                 .map(|m| encode_identifier(*m))

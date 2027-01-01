@@ -4054,13 +4054,7 @@ impl<'a> Collab<'a> {
         let epoch = if let Some(e) = epoch {
             e
         } else {
-            let kr = self.fresh_keyring(repo).await?;
-            if !kr.has_members_key() {
-                return Err(crate::keyring::members_only_off_for(repo, false));
-            }
-            kr.resolution()
-                .current_epoch
-                .ok_or_else(|| crate::keyring::members_only_off_for(repo, false))?
+            self.fresh_keyring(repo).await?.bot_post_epoch(repo)?
         };
         let repo_id = repo.scope()?.repo_id;
         let cached = crate::history::lock(&self.post_keys)

@@ -44,6 +44,8 @@ export interface WrapRow {
   readonly owner: PrivateId
   readonly memberId: PrivateId
   readonly epoch: number
+  /** `$createdAtBlockHeight` (§5.6); absent counts as written after the key was stated. */
+  readonly createdAtBlockHeight?: number
   readonly recipientKeyId: number
   /** Whether `recipientKeyId` is still an enabled key on `memberId`'s identity. */
   readonly keyEnabled: boolean
@@ -75,6 +77,7 @@ export type EpochAlert =
 /** The repair check's findings for the current epoch (§5.6); ids in byte order. */
 export interface Repair {
   readonly rotate: boolean
+  /** Hold the current key but are not members: a current maintainer, or a former one who had it, wrapped it to them. */
   readonly nonMembers: readonly PrivateId[]
   readonly missingWraps: readonly PrivateId[]
 }
@@ -321,7 +324,8 @@ export async function resolveEpochs(input: {
   let repair: Repair | null = null
   if (currentEpoch !== null) {
     const current = wraps.filter((w) => w.epoch === currentEpoch && maintainers.has(w.owner))
-    const nonMembers = new IdSet(current.map((w) => w.memberId).filter((m) => !members.has(m))).sorted()
+    const held = [...current.map((w) => w.memberId), ...heldBeyondMaintainers(currentEpoch, anchors.get(currentEpoch) as Anchor, configs, wraps)]
+    const nonMembers = new IdSet(held.filter((m) => !members.has(m))).sorted()
     const covered = new IdSet(current.filter((w) => w.keyEnabled).map((w) => w.memberId))
     const missingWraps = members.sorted().filter((m) => !covered.has(m))
     // A burned current epoch needs a rotation too (§5.3: any maintainer finishes a burn).
@@ -346,6 +350,27 @@ export async function resolveEpochs(input: {
     members,
     burned,
   }
+}
+
+/**
+ * Who has the key of the current epoch `n` from someone who had it, a maintainer or not by now
+ * (§5.6): whoever stated it (a config for `n` with its commitment), whoever they wrapped it to, and
+ * whoever anyone wrapped it to after it was first stated. Who holds the key is a wider question
+ * than whose wrap to accept (§5.4). Anything posted before that, without stating the key, is not
+ * `n`'s key and cannot force a rotation.
+ */
+function heldBeyondMaintainers(n: number, anchor: Anchor, configs: readonly ConfigRow[], wraps: readonly WrapRow[]): PrivateId[] {
+  const { commit, statedHeight } = anchor
+  const statedIt = new IdSet(
+    configs
+      .filter((c) => {
+        const own = c.epoch === n ? anchorCommit(c.enc) : null
+        return own !== null && commit !== null && bytesEqual(own, commit)
+      })
+      .map((c) => c.owner),
+  )
+  const handedOver = wraps.filter((w) => w.epoch === n && (statedIt.has(w.owner) || w.createdAtBlockHeight === undefined || w.createdAtBlockHeight > statedHeight))
+  return [...statedIt.sorted(), ...handedOver.map((w) => w.memberId)]
 }
 
 /**

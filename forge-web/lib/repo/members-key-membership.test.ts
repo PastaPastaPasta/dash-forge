@@ -13,6 +13,7 @@ let memberships: Record<string, Record<string, unknown>[]> = {}
 const created: string[] = []
 const flows: string[] = []
 let hasKey = true
+let rotateFails = false
 
 vi.mock('../sdk', async (importOriginal) => {
   const real = await importOriginal<typeof import('../sdk')>()
@@ -39,7 +40,7 @@ vi.mock('../sdk', async (importOriginal) => {
 })
 
 vi.mock('../view/retry', () => ({ retryWhileMissing: vi.fn(async (f: () => Promise<unknown>) => f()) }))
-vi.mock('./contract-shape', () => ({ contractHasProperty: vi.fn(async () => true) }))
+vi.mock('./contract-shape', () => ({ contractHasProperty: vi.fn(async () => true), contractAdmitsBots: vi.fn(async () => true) }))
 
 vi.mock('./private-members', () => ({
   addPrivateMember: vi.fn(async (_c: unknown, id: string, role: string) => {
@@ -65,8 +66,17 @@ vi.mock('./private-members', () => ({
   precheckAdd: vi.fn(async () => undefined),
   rotateRepoKey: vi.fn(async (_c: unknown, exclude: string[]) => {
     flows.push(`rotate-excluding:${exclude.join(',')}`)
+    if (rotateFails) throw new Error('network: request failed.')
     return 1
   }),
+  givePostKey: vi.fn(async () => null),
+  PrivateMembersError: class PrivateMembersError extends Error {
+    constructor(m: string, readonly code?: string, readonly outcome?: string) {
+      super(m)
+    }
+  },
+  reasonOf: (e: unknown) => (e as Error).message.replace(/\.$/, ''),
+  rotateByHand: () => 'HOW TO ROTATE',
 }))
 
 import type { EncryptionOps } from '../auth/encryption-key'
@@ -96,6 +106,7 @@ beforeEach(() => {
   created.length = 0
   flows.length = 0
   hasKey = true
+  rotateFails = false
 })
 
 describe('membership changes of a public repo with members-only content', () => {
@@ -286,5 +297,70 @@ describe('a failed role change on a repo with members-only content', () => {
     })
     await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'reader', 'i6', ops)).rejects.toThrow(/members-only key was changed/)
     expect(flows).toEqual([`rotate-excluding:${BOB}`])
+  })
+
+  it('says how to change the key by hand when that fails too', async () => {
+    configs = [plainConfig, membersAnchor]
+    rotateFails = true
+    const writer = { consent: [{ $id: 'k', $ownerId: BOB }], writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 1 }] }
+    memberships = writer
+    const real = await import('../sdk')
+    vi.mocked(real.createDocumentIdempotent).mockImplementationOnce(async () => {
+      throw new Error('node dropped the write')
+    })
+    await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'reader', 'i9', ops)).rejects.toThrow(
+      "they may still hold the members-only key: its change wasn't confirmed (network: request failed). HOW TO ROTATE. Add them again",
+    )
+    memberships = writer
+    await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i10', ops)).rejects.toThrow(
+      "their role was changed to bot, but the change of the key they held wasn't confirmed (network: request failed), so they may still read what is written next. HOW TO ROTATE.",
+    )
+  })
+
+  it("a change to a bot says so when another maintainer's key won", async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = { consent: [{ $id: 'k', $ownerId: BOB }], writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }] }
+    const flow = await import('./private-members')
+    vi.mocked(flow.rotateRepoKey).mockRejectedValueOnce(new flow.PrivateMembersError('another maintainer rotated to epoch 2 first.', 'E310', 'lost'))
+    await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i15', ops)).rejects.toThrow(
+      /^their role was changed to bot, but another maintainer rotated to epoch 2 first\.$/,
+    )
+  })
+
+  it('a demotion whose old role went before the key changed goes on to the key change', async () => {
+    configs = [plainConfig, membersAnchor]
+    for (const to of ['bot', 'writer'] as const) {
+      flows.length = 0
+      memberships = {
+        consent: [{ $id: 'k', $ownerId: BOB }],
+        writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: to === 'bot' ? 4 : 1 }],
+      }
+      await changeMemberRole(sdk, auth, REPO, BOB, 'maintainer', to, 'i11', ops)
+      expect(flows).toEqual(['wait', `remove:maintainer:${BOB}`])
+    }
+  })
+
+  it('a change to a bot whose key change failed goes on to it when tried again', async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = { consent: [{ $id: 'k', $ownerId: BOB }], writer: [{ $id: 'w', $ownerId: ALICE, memberId: BOB, role: 4 }] }
+    await changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i13', ops)
+    expect(created).toEqual([])
+    expect(flows).toEqual([`rotate-excluding:${BOB}`])
+  })
+
+  it('a promotion whose old role is gone already is finished, not an error', async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = { consent: [{ $id: 'k', $ownerId: BOB }], maintainer: [{ $id: 'm', $ownerId: ALICE, memberId: BOB }] }
+    await changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'maintainer', 'i14', ops)
+    expect(flows).toEqual([`add:maintainer:${BOB}`])
+  })
+
+  it('a role that is gone with nothing in its place says the key may not have changed', async () => {
+    configs = [plainConfig, membersAnchor]
+    memberships = { consent: [{ $id: 'k', $ownerId: BOB }] }
+    await expect(changeMemberRole(sdk, auth, REPO, BOB, 'writer', 'bot', 'i12', ops)).rejects.toThrow(
+      'the key they held may not have changed. HOW TO ROTATE. Then reload the members and try again',
+    )
+    expect(flows).toEqual([])
   })
 })

@@ -278,6 +278,7 @@ fn resolution_of(repo: &Converted, reader: [u8; 32]) -> crate::private::EpochRes
             owner: OWNER,
             member_id: *who,
             epoch: *epoch,
+            created_at_block_height: None,
             recipient_key_id: 4,
             key_enabled: true,
             key: Some(k.clone()),

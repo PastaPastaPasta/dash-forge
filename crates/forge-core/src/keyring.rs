@@ -91,6 +91,24 @@ pub fn members_only_off(repo: &RepoRef) -> Error {
     .into()
 }
 
+const KEY_CHANGE_UNFINISHED: &str =
+    "a maintainer's client has not finished changing the members' key";
+
+/// Members-only content that can't be written for now, in words that call nothing private (D25).
+fn members_write_refused(repo: &RepoRef, code: &'static str, cause: &str) -> Error {
+    UserError::new(
+        code,
+        format!(
+            "members-only content of {} can't be written right now",
+            repo.display()
+        ),
+    )
+    .cause(cause)
+    .fix(fix_repair(repo))
+    .note("nothing was written")
+    .into()
+}
+
 /// E312 for a members-only write by `maintainer` or another member: a maintainer is told to
 /// turn it on (and that the command shows the cost first), anyone else to ask a maintainer
 /// (DESIGN §4.1 failure modes, §10).
@@ -360,6 +378,7 @@ struct WrapDoc {
     owner: [u8; 32],
     member: [u8; 32],
     epoch: u32,
+    created_at_block_height: Option<u64>,
     recipient_key_id: u32,
     sender_key_id: u32,
     wrapped: Vec<u8>,
@@ -368,12 +387,27 @@ struct WrapDoc {
 }
 
 impl WrapDoc {
+    /// The row the epoch rules take; `key_enabled`: whether the wrapped key is still enabled.
+    fn row(&self, key_enabled: bool) -> WrapRow {
+        WrapRow {
+            id: self.id,
+            owner: self.owner,
+            member_id: self.member,
+            epoch: self.epoch,
+            created_at_block_height: self.created_at_block_height,
+            recipient_key_id: self.recipient_key_id,
+            key_enabled,
+            key: self.key.clone(),
+        }
+    }
+
     fn from_doc(d: &FetchedDocument) -> Option<Self> {
         Some(Self {
             id: platform::decode_identifier(&d.id).ok()?,
             owner: platform::decode_identifier(&d.owner_id).ok()?,
             member: d.field_bytes32("memberId")?,
             epoch: u32::try_from(d.field_u64("epoch")?).ok()?,
+            created_at_block_height: d.created_at_block_height,
             recipient_key_id: u32::try_from(d.field_u64("recipientKeyId")?).ok()?,
             sender_key_id: u32::try_from(d.field_u64("senderKeyId")?).ok()?,
             wrapped: d.field_bytes("wrapped")?,
@@ -916,15 +950,7 @@ impl Keyring {
         let rows: Vec<WrapRow> = self
             .wraps
             .iter()
-            .map(|w| WrapRow {
-                id: w.id,
-                owner: w.owner,
-                member_id: w.member,
-                epoch: w.epoch,
-                recipient_key_id: w.recipient_key_id,
-                key_enabled: enabled(&w.member, w.recipient_key_id),
-                key: w.key.clone(),
-            })
+            .map(|w| w.row(enabled(&w.member, w.recipient_key_id)))
             .collect();
         // who the key is for: the roles `holds_members_key` names (every human role, DESIGN §3.5)
         let memberships: Vec<MemberRow> = self
@@ -1001,22 +1027,23 @@ impl Keyring {
                 u.code,
                 "the key a maintainer shared with you does not match this repository's",
             ),
-            _ => (
-                codes::ROTATION_PENDING,
-                "a maintainer's client has not finished changing the members' key",
-            ),
+            _ => (codes::ROTATION_PENDING, KEY_CHANGE_UNFINISHED),
         };
-        UserError::new(
-            code,
-            format!(
-                "members-only content of {} can't be written right now",
-                repo.display()
-            ),
-        )
-        .cause(cause)
-        .fix(fix_repair(repo))
-        .note("nothing was written")
-        .into()
+        members_write_refused(repo, code, cause)
+    }
+
+    /// The epoch a bot's new post is sealed under (§23): the current one, unless a non-member has
+    /// its key, which opens that epoch's bot posts too.
+    pub(crate) fn bot_post_epoch(&self, repo: &RepoRef) -> Result<u32> {
+        if !self.has_members_key() {
+            return Err(members_only_off_for(repo, false));
+        }
+        if let Some(e) = self.held_by_non_member(repo) {
+            return Err(e);
+        }
+        self.resolution
+            .current_epoch
+            .ok_or_else(|| members_only_off_for(repo, false))
     }
 
     /// A repository made public (§18): its conversion facts, the seal-off epoch taken among
@@ -1233,6 +1260,46 @@ impl Keyring {
         .into()
     }
 
+    /// The refusal to write under a current key a non-member has (§5.6); `None` when none does.
+    fn held_by_non_member(&self, repo: &RepoRef) -> Option<Error> {
+        let n = self.resolution.current_epoch?;
+        let r = self.resolution.repair.as_ref()?;
+        if r.non_members.is_empty() {
+            return None;
+        }
+        if repo.visibility != Visibility::Private {
+            return Some(members_write_refused(
+                repo,
+                codes::ROTATION_PENDING,
+                KEY_CHANGE_UNFINISHED,
+            ));
+        }
+        let who: Vec<String> = r
+            .non_members
+            .iter()
+            .map(|m| platform::encode_identifier(*m))
+            .collect();
+        Some(
+            UserError::new(
+                codes::ROTATION_PENDING,
+                format!(
+                    "private repo {}: a non-member holds the current key (epoch {n})",
+                    repo.display()
+                ),
+            )
+            .cause(format!(
+                "{} has the key of epoch {n}; nothing is written until a maintainer rotates",
+                who.join(", ")
+            ))
+            .fix(format!(
+                "`dg repo keys repair {}` (a maintainer)",
+                repo.display()
+            ))
+            .note("nothing was written")
+            .into(),
+        )
+    }
+
     fn no_write(&self, repo: &RepoRef) -> Error {
         if self.resolution.keys.is_empty() {
             return self.no_read(repo);
@@ -1240,27 +1307,13 @@ impl Keyring {
         if let Some(e) = self.alert_error(repo) {
             return e;
         }
-        if let (Some(n), Some(r)) = (self.resolution.current_epoch, &self.resolution.repair) {
-            if !r.non_members.is_empty() && self.resolution.keys.contains_key(&n) {
-                return UserError::new(
-                    codes::ROTATION_PENDING,
-                    format!(
-                        "private repo {}: a non-member holds the current key (epoch {n})",
-                        repo.display()
-                    ),
-                )
-                .cause(format!(
-                    "the key of epoch {n} is wrapped to {}; nothing is written until a maintainer rotates",
-                    r.non_members
-                        .iter()
-                        .map(|m| platform::encode_identifier(*m))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ))
-                .fix(format!("`dg repo keys repair {}` (a maintainer)", repo.display()))
-                .note("nothing was written")
-                .into();
-            }
+        if let Some(e) = self
+            .resolution
+            .current_epoch
+            .filter(|n| self.resolution.keys.contains_key(n))
+            .and_then(|_| self.held_by_non_member(repo))
+        {
+            return e;
         }
         if let Some((n, by)) = self.burned_by() {
             return UserError::new(
@@ -3969,6 +4022,7 @@ mod tests {
             owner,
             member,
             epoch,
+            created_at_block_height: None,
             recipient_key_id: 4,
             sender_key_id: 4,
             wrapped: vec![0; 64],
@@ -4050,6 +4104,7 @@ mod tests {
                 owner,
                 member_id: member,
                 epoch,
+                created_at_block_height: None,
                 recipient_key_id: 4,
                 key_enabled: true,
                 key: Some(k(key)),
@@ -4627,6 +4682,7 @@ mod tests {
             owner: DAVE,
             member_id: ALICE,
             epoch: 3,
+            created_at_block_height: None,
             recipient_key_id: 4,
             key_enabled: true,
             key: None,
@@ -4785,6 +4841,7 @@ mod tests {
             owner: carol,
             member: ALICE,
             epoch: 2,
+            created_at_block_height: None,
             recipient_key_id: 4,
             sender_key_id: 4,
             wrapped: vec![0; 64],
@@ -5087,6 +5144,63 @@ mod tests {
             let err = RepoEpochKey::parse(&bad).unwrap_err().to_string();
             assert!(!err.contains(&bad_secret), "error leaked secret: {err}");
         }
+    }
+
+    #[test]
+    fn a_key_a_former_maintainer_made_rotates_before_the_next_write() {
+        let mut f = Fixture::new(&[(ALICE, Role::Maintainer), (DAVE, Role::Writer)]);
+        f.config(ALICE, 0, 10, None, 1, false)
+            .config(BOB, 1, 11, Some(10), 2, false)
+            .config(ALICE, 1, 11, Some(10), 3, false)
+            .wrap(ALICE, ALICE, 1, 11)
+            .wrap(ALICE, DAVE, 1, 11)
+            .wrap(BOB, BOB, 1, 11);
+        for reader in [ALICE, DAVE] {
+            let kr = f.keyring(reader);
+            assert_eq!(kr.resolution.write_epoch, None);
+            assert!(kr.resolution.keys.contains_key(&1), "reading goes on");
+            let refusal = kr.no_write(&test_repo()).to_string();
+            assert!(refusal.contains("a non-member holds"), "{refusal}");
+            let r = kr.resolution.repair.as_ref().unwrap();
+            assert!(r.rotate);
+            assert_eq!(r.non_members, [BOB]);
+        }
+        // a bot has no epoch key of its own, and its posts are readable with this one
+        let bot = f.keyring([9; 32]);
+        let refused = bot.bot_post_epoch(&test_repo()).unwrap_err().to_string();
+        assert!(refused.contains("a non-member holds"), "{refused}");
+        let public = RepoRef {
+            visibility: crate::rules::v2::Visibility::Public,
+            ..test_repo()
+        };
+        let refused = bot.bot_post_epoch(&public).unwrap_err().to_string();
+        assert!(refused.contains("members-only content of"), "{refused}");
+        assert!(!refused.contains("private"), "{refused}");
+
+        let me = platform::encode_identifier(ALICE);
+        let bob = platform::encode_identifier(BOB);
+        assert!(!rotation_targets(&f.keyring(ALICE), &me, &[]).contains(&bob));
+
+        f.config(ALICE, 2, 12, Some(11), 9, false)
+            .wrap(ALICE, ALICE, 2, 12)
+            .wrap(ALICE, DAVE, 2, 12);
+        let after = f.keyring(ALICE);
+        assert_eq!(after.resolution.write_epoch, Some(2));
+        assert!(!after.resolution.repair.as_ref().unwrap().rotate);
+        assert_eq!(f.keyring([9; 32]).bot_post_epoch(&test_repo()).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_wrap_document_keeps_its_block_height() {
+        let d = doc(vec![
+            ("memberId", FieldValue::Bytes32([2; 32])),
+            ("epoch", FieldValue::Integer(1)),
+            ("recipientKeyId", FieldValue::Integer(4)),
+            ("senderKeyId", FieldValue::Integer(4)),
+            ("wrapped", FieldValue::Bytes(vec![0; 64])),
+        ]);
+        let row = WrapDoc::from_doc(&d).unwrap().row(true);
+        assert_eq!(row.created_at_block_height, Some(5));
     }
 
     #[test]

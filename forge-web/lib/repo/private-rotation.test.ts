@@ -14,9 +14,11 @@ import { base58Decode, base58Encode } from '../auth/base58'
 import type { EncKeyLike, EncryptionOps } from '../auth/encryption-key'
 import { EpochKeys, WrapError, bytesToHex, sealDoc } from '../private'
 import type { Membership } from '../rules/v2'
-import { bytesToBase64, base64ToBytes, type DocumentQuery } from '../sdk'
+import { writeFailure } from '../view/write-errors'
+import { ConsensusRefusal, UnconfirmedWriteError, bytesToBase64, base64ToBytes, type DocumentQuery } from '../sdk'
 import type { RepoRef } from './contract'
 import { shortId } from '../utils'
+import { dgNetworkFlags } from '../view/repo-commands'
 
 // ---------------------------------------------------------------------------
 // The fake chain
@@ -70,7 +72,7 @@ vi.mock('../sdk/write', async (orig) => {
       }
       if ((failNext[p.documentType] ?? 0) > 0) {
         failNext[p.documentType] = (failNext[p.documentType] ?? 0) - 1
-        throw new Error('network: request failed')
+        throw new Error(failText)
       }
       const key = `${auth.identityId}:${p.documentType}:${p.intent ?? nextId()}`
       let doc = signed.get(key)
@@ -116,8 +118,30 @@ vi.mock('../sdk/facade', async (orig) => ({ ...(await orig<typeof import('../sdk
 // A three-contract set's repoKey has no `mr` (mainnet L4): wraps carry none.
 vi.mock('./contract-shape', () => ({ contractHasProperty: async () => false }))
 
+// Every bot here may post members-only (its access notice has its own tests).
+vi.mock('./bot-access', async (orig) => ({ ...(await orig<typeof import('./bot-access')>()), withPostAccess: async (_s: unknown, _r: unknown, bots: readonly string[]) => [...bots] }))
+
+// No vault or pack storage here: letters to bots are sealed and stored by stand-ins (bot-keys.test.ts has the real ones).
+vi.mock('./bot-keys', async (orig) => {
+  const real = await orig<typeof import('./bot-keys')>()
+  const io = (...a: Parameters<typeof real.sdkPostKeyIo>) => ({
+    ...real.sdkPostKeyIo(...a),
+    seal: async (_s: unknown, letters: readonly unknown[]) => letters.map(() => new Uint8Array(1)),
+    store: async () => undefined,
+  })
+  return { ...real, sdkPostKeyIo: io }
+})
+
 let members: Membership[] = []
 let revokeFails = false
+/** A revoke lands, and its answer is lost. */
+let revokeUnconfirmed = false
+let revokeRefused = false
+/** The lookup of the membership finds none, so nothing is deleted, while the list still shows it. */
+let revokeMisses = false
+let failText = 'network: request failed'
+/** Runs once a revoke has landed. */
+let onRevoked: (() => unknown) | null = null
 /** Identities with no encryption key (they cannot be wrapped). */
 const keyless = new Set<string>()
 /** Identities that still list an older encryption key 3 beside key 4. */
@@ -173,9 +197,13 @@ vi.mock('./writes', async (orig) => {
     },
     revokeMembershipDoc: async (_s: unknown, _a: unknown, _r: unknown, memberId: string, role: string) => {
       if (revokeFails) throw new Error('network: revoke failed')
+      if (revokeMisses) return { deleted: true, actualCredits: 0 }
       members = members.filter((m) => !(m.identity === memberId && m.role === role))
+      onRevoked?.()
+      if (revokeUnconfirmed) throw new UnconfirmedWriteError('m')
+      if (revokeRefused) throw new ConsensusRefusal(40101, 'document not found')
       if (flipFromRevoke) flipping = 1
-      return { deleted: true, actualCredits: 0 }
+      return { deleted: true, actualCredits: null }
     },
   }
 })
@@ -269,6 +297,11 @@ beforeEach(async () => {
   for (const k of Object.keys(unconfirm)) delete unconfirm[k]
   for (const k of Object.keys(failNext)) delete failNext[k]
   revokeFails = false
+  revokeUnconfirmed = false
+  revokeRefused = false
+  revokeMisses = false
+  failText = 'network: request failed'
+  onRevoked = null
   removedAtWrap.clear()
   staleMembers = null
   readQueue.length = 0
@@ -1061,5 +1094,350 @@ describe('a settings write to a private repo (#532; parity: forge-core update_co
     await updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'dev' }, 'dev', undefined, undefined, writer)
     await expect(updateConfig(sdk, auth, REPO_REF, seen, { defaultBranch: 'other' }, 'stale', undefined, undefined, writer)).rejects.toThrow(/changed since you opened/)
     expect(chain['config']!.length).toBe(before + 1)
+  })
+})
+
+describe('a removal succeeds only once the key has changed', () => {
+  const k1raw = new Uint8Array(32).fill(0x71)
+  const DAVE = id(0x24)
+  const setRole = (who: Uint8Array, role: Membership['role']): void => {
+    members = [...members.filter((m) => m.identity !== b58(who)), { identity: b58(who), role, createdAt: 5 }]
+  }
+  /** Epoch 1, made by BOB (a maintainer) alone: his own copy of the key is a wrap he wrote himself. */
+  const bobMadeTheKey = async (): Promise<EpochKeys> => {
+    setRole(BOB, 'maintainer')
+    const k1 = await EpochKeys.import(REPO, 1, k1raw)
+    for (const m of [BOB, ALICE, CAROL]) wrap(BOB, m, 1, k1raw)
+    await anchor(BOB, k1, { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    return k1
+  }
+  /** Fail the next `n` config writes from the delete on (the re-anchors before it still land). */
+  const failAfterDelete = (n: number) => (s: { kind: string }): void => {
+    if (s.kind === 'deleted') failNext['config'] = n
+  }
+  const wrapsTo = (who: Uint8Array, epoch: number | null): number => (chain['repoKey'] ?? []).filter((d) => d['epoch'] === epoch && d['memberId'] === b58(who)).length
+
+  it('a maintainer who made the current key is rotated away when the first rotation fails', async () => {
+    const k1 = await bobMadeTheKey()
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', failAfterDelete(1))
+    const s = await aliceSession()
+    expect(epoch).toBe(s.resolution.currentEpoch)
+    expect(s.resolution.writeEpoch).toBe(epoch)
+    expect(epoch).toBeGreaterThan(1)
+    expect(bytesToHex(s.resolution.keys.get(epoch as number)!.commit)).not.toBe(bytesToHex(k1.commit))
+    expect(wrapsTo(BOB, epoch)).toBe(0)
+    expect(s.resolution.repair?.missingWraps).toEqual([])
+  })
+
+  it('fails, and says how to finish, while every rotation fails', async () => {
+    await bobMadeTheKey()
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', failAfterDelete(100)).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair on the repo page to finish/)
+    const s = await aliceSession()
+    expect(s.resolution.currentEpoch).toBe(1)
+    // nothing is written under the key they hold, and Repair changes it
+    expect(s.resolution.writeEpoch).toBeNull()
+    expect(planRepair(s, b58(ALICE), FORGE)?.rotate).toEqual([b58(BOB)])
+    failNext['config'] = 0
+    await runRepair(ctx, 'repair')
+    const after = (await aliceSession()).resolution
+    expect(after.writeEpoch).toBeGreaterThan(1)
+    expect(wrapsTo(BOB, after.writeEpoch)).toBe(0)
+    expect(after.repair?.rotate).toBe(false)
+  })
+
+  it('names the command instead when it cannot be told whether Repair would change the key', async () => {
+    await bobMadeTheKey()
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      if (s.kind === 'deleted') membersFail = 1000
+    }).catch((e: unknown) => e)
+    membersFail = 0
+    expect((err as Error).message).toMatch(/was removed, but the key change wasn't confirmed .*they may still read/)
+    expect((err as Error).message).toContain(`dg repo keys rotate ${b58(ALICE)}/secret ${dgNetworkFlags()}`)
+  })
+
+  it('a removal interrupted before its key change (a closed tab) is finished by Repair', async () => {
+    await bobMadeTheKey()
+    // what the removal had done: the owner's own anchor and wraps in place of his, then the delete
+    wrap(ALICE, ALICE, 1, k1raw)
+    await anchor(ALICE, await EpochKeys.import(REPO, 1, k1raw), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    members = members.filter((m) => m.identity !== b58(BOB))
+    expect(planRepair(await aliceSession(), b58(ALICE), FORGE)?.rotate).toEqual([b58(BOB)])
+    await runRepair(ctx, 'repair')
+    const after = (await aliceSession()).resolution
+    expect(after.writeEpoch).toBe(2)
+    expect(wrapsTo(BOB, 2)).toBe(0)
+  })
+
+  it('the dialog shows that error as it is, whatever made the rotation fail', async () => {
+    for (const text of ['Failed to fetch', 'transport error: grpc status Unavailable', 'identity contract nonce already present']) {
+      await bobMadeTheKey()
+      failText = text
+      const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', `rm-${seq}`, failAfterDelete(100)).catch((e: unknown) => e)
+      expect(writeFailure(err).message).toMatch(/^the member was removed, but the key was not rotated yet .*Open Repair/)
+      failNext['config'] = 0
+      for (const k of Object.keys(chain)) chain[k] = (chain[k] ?? []).filter((d) => d['epoch'] === 0)
+      signed.clear()
+    }
+  })
+
+  it('a member list that lags once at the rotation does not leave the key behind either', async () => {
+    await bobMadeTheKey()
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      // the read that waits for the delete, the rotation's own, then a node one block behind
+      if (s.kind === 'deleted') laggingAt = { read: readCount + 3, rows: () => [...members, { identity: b58(DAVE), role: 'reader', createdAt: 1 }] }
+    })
+    expect(laggingAt).not.toBeNull()
+    expect(readCount).toBeGreaterThan(laggingAt!.read)
+    expect(epoch).toBeGreaterThan(1)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
+  })
+
+  it('a maintainer kept as a writer still gets the key changed, and the new one', async () => {
+    await bobMadeTheKey()
+    members.push({ identity: b58(BOB), role: 'writer', createdAt: 6 })
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'demote-maker', failAfterDelete(1))
+    const s = await aliceSession()
+    expect(epoch).toBeGreaterThan(1)
+    expect(s.resolution.writeEpoch).toBe(epoch)
+    expect(wrapsTo(BOB, epoch)).toBe(1)
+  })
+
+  it('a writer whose only copy came from a former maintainer is rotated away too', async () => {
+    await bobMadeTheKey()
+    wrap(ALICE, ALICE, 1, k1raw)
+    // BOB is gone without a rotation, his anchor stands in under ALICE; CAROL's copy is one BOB wrote.
+    await anchor(ALICE, await EpochKeys.import(REPO, 1, k1raw), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    members = members.filter((m) => m.identity !== b58(BOB))
+    const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', failAfterDelete(1))
+    expect(epoch).toBeGreaterThan(1)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
+    expect(wrapsTo(CAROL, epoch)).toBe(0)
+  })
+
+  it("another maintainer's rotation in the meantime counts: nothing more is paid for", async () => {
+    await bobMadeTheKey()
+    setRole(DAVE, 'maintainer')
+    const k2raw = new Uint8Array(32).fill(0x72)
+    const theirs = [DAVE, ALICE, CAROL].map((m) => wrap(DAVE, m, 2, k2raw))
+    await anchor(DAVE, await EpochKeys.import(REPO, 2, k2raw), { defaultBranch: 'main', prevEpoch: 1, prevEpochKey: new Uint8Array(k1raw) })
+    theirs.push(String((chain['config'] ?? []).at(-1)?.['$id']))
+    // not visible until the removal's own rotation has failed
+    for (const d of theirs) hidden.add(d)
+    let done = false
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      failAfterDelete(1)(s)
+      if (s.kind !== 'waiting' || !('what' in s) || !s.what.startsWith('a second try')) return
+      done = true
+      for (const d of theirs) hidden.delete(d)
+    })
+    expect(done).toBe(true)
+    expect(epoch).toBe(2)
+    expect((await aliceSession()).resolution.currentEpoch).toBe(2)
+  })
+
+  it('a member list that cannot be read, or lags, after the delete does not leave the key behind', async () => {
+    for (const break_ of [() => (membersFail = 1), () => (staleMembers = [...members, { identity: b58(BOB), role: 'maintainer', createdAt: 5 }])]) {
+      await bobMadeTheKey()
+      const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', `rm-maker-${seq}`, (s) => {
+        if (s.kind === 'deleted') break_()
+      })
+      staleMembers = null
+      const s = await aliceSession()
+      expect(epoch).toBe(s.resolution.writeEpoch)
+      expect(epoch).toBeGreaterThan(1)
+      expect(wrapsTo(BOB, epoch)).toBe(0)
+      for (const k of Object.keys(chain)) chain[k] = (chain[k] ?? []).filter((d) => d['epoch'] === 0)
+      signed.clear()
+    }
+  })
+
+  it('a delete whose answer was lost still changes the key', async () => {
+    await bobMadeTheKey()
+    revokeUnconfirmed = true
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker')
+    expect(epoch).toBeGreaterThan(1)
+    expect(wrapsTo(BOB, epoch)).toBe(0)
+  })
+
+  it('a delete refused because it already landed still changes the key', async () => {
+    await bobMadeTheKey()
+    revokeRefused = true
+    // the first list read after it is one block behind
+    onRevoked = () => (laggingAt = { read: readCount + 1, rows: () => [...members, { identity: b58(BOB), role: 'maintainer', createdAt: 5 }] })
+    const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker')
+    expect(epoch).toBeGreaterThan(1)
+    expect(wrapsTo(BOB, epoch)).toBe(0)
+  })
+
+  it('a demotion tried again after the old role went still changes the key', async () => {
+    for (const role of ['bot', 'writer'] as const) {
+      await bobMadeTheKey()
+      members = members.filter((m) => m.identity !== b58(BOB))
+      members.push({ identity: b58(BOB), role, createdAt: 6 })
+      // what the first try left: the owner's anchor in place of his
+      wrap(ALICE, ALICE, 1, k1raw)
+      await anchor(ALICE, await EpochKeys.import(REPO, 1, k1raw), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+      const epoch = await removePrivateMember(ctx, b58(BOB), 'maintainer', `demote-${role}`)
+      expect(epoch).toBeGreaterThan(1)
+      expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
+      expect(wrapsTo(BOB, epoch)).toBe(role === 'bot' ? 0 : 1)
+      for (const k of Object.keys(chain)) chain[k] = (chain[k] ?? []).filter((d) => d['epoch'] === 0)
+      signed.clear()
+    }
+  })
+
+  it('a lost answer and lists that cannot be read: the key changes once one can, or the error says what is left', async () => {
+    await bobMadeTheKey()
+    revokeUnconfirmed = true
+    onRevoked = () => (membersFail = 2)
+    expect(await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker')).toBeGreaterThan(1)
+
+    onRevoked = () => (membersFail = 1000)
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol').catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/isn't confirmed .*the key hasn't changed yet\. Check again from here to finish both/)
+    // the dialog checks an unconfirmed write again by itself
+    expect(err).toBeInstanceOf(UnconfirmedWriteError)
+    expect((err as Error).message).toContain(`dg repo keys rotate ${b58(ALICE)}/secret ${dgNetworkFlags()}`)
+    // the same try again finishes it
+    onRevoked = null
+    membersFail = 0
+    revokeUnconfirmed = false
+    const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')
+    expect(wrapsTo(CAROL, epoch)).toBe(0)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
+  })
+
+  it('a removal that found nothing to delete is not reported while the list still shows them', async () => {
+    revokeMisses = true
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnconfirmedWriteError)
+    expect((await aliceSession()).resolution.currentEpoch).toBe(0)
+    // gone from the list after all: the key change goes ahead
+    members = members.filter((m) => m.identity !== b58(CAROL))
+    expect(await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')).toBe(1)
+    expect(wrapsTo(CAROL, 1)).toBe(0)
+  })
+
+  it('bots get their post key for a new epoch whose confirmation failed', async () => {
+    const BOT = id(0x2b)
+    members.push({ identity: b58(BOT), role: 'bot', createdAt: 7 })
+    const sent: unknown[] = []
+    let broken = false
+    const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', (s) => {
+      const step = s as { kind: string; what?: string; sent?: unknown }
+      if (step.kind === 'postKeys') sent.push(step.sent)
+      if (!broken && step.what?.startsWith('the anchor of epoch')) {
+        broken = true
+        membersFail = 1
+      }
+    })
+    expect(broken).toBe(true)
+    expect(epoch).toBe(1)
+    expect(sent).toEqual([{ epoch: 1, sent: [b58(BOT)], skipped: [] }])
+  })
+
+  it('a maintainer who stays is not called removed', async () => {
+    await bobMadeTheKey()
+    members.push({ identity: b58(BOB), role: 'writer', createdAt: 6 })
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'demote-maker', failAfterDelete(100)).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key change wasn't confirmed \(network: request failed\)\. Before/)
+    expect((err as Error).message).not.toMatch(/member was removed|may still read/)
+  })
+
+  it('a node still listing a role they lost before does not count as them keeping the key', async () => {
+    onRevoked = () => (laggingAt = { read: readCount + 1, rows: () => [...members, { identity: b58(CAROL), role: 'maintainer', createdAt: 1 }] })
+    const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol')
+    expect(epoch).toBeGreaterThan(0)
+    expect(wrapsTo(CAROL, epoch)).toBe(0)
+  })
+
+  it('an out-of-date first read never makes the key they hold look new', async () => {
+    // CAROL's copy of epoch 1 came from BOB, who is gone; the first read is one epoch behind.
+    await bobMadeTheKey()
+    wrap(ALICE, ALICE, 1, k1raw)
+    await anchor(ALICE, await EpochKeys.import(REPO, 1, k1raw), { defaultBranch: 'main', prevEpoch: 0, prevEpochKey: new Uint8Array(K0) })
+    members = members.filter((m) => m.identity !== b58(BOB))
+    for (const d of [...(chain['config'] ?? []), ...(chain['repoKey'] ?? [])]) if (d['epoch'] === 1) hidden.add(String(d['$id']))
+    const epoch = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', (s) => {
+      if (s.kind === 'deleted') hidden.clear()
+      failAfterDelete(1)(s)
+    })
+    expect(epoch).toBeGreaterThan(1)
+    expect(wrapsTo(CAROL, epoch)).toBe(0)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(epoch)
+  })
+
+  it("a bot's unconfirmed removal says nothing about the key, which it never held", async () => {
+    const BOT = id(0x2b)
+    members.push({ identity: b58(BOT), role: 'bot', createdAt: 7 })
+    revokeUnconfirmed = true
+    onRevoked = () => (membersFail = 1000)
+    const err = await removePrivateMember(ctx, b58(BOT), 'bot', 'rm-bot').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnconfirmedWriteError)
+    expect((err as Error).message).toBe("The removal isn't confirmed (not yet visible on Platform). Check again from here to finish it.")
+  })
+
+  it('a maintainer who becomes a bot is not called removed', async () => {
+    await bobMadeTheKey()
+    members.push({ identity: b58(BOB), role: 'bot', createdAt: 6 })
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'maker-to-bot', failAfterDelete(100)).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/^their Maintain access was removed, but the key was not rotated yet .*Open Repair/)
+  })
+
+  it("another maintainer's key that won is reported, once it stands without the removed member", async () => {
+    await bobMadeTheKey()
+    setRole(DAVE, 'maintainer')
+    const k2raw = new Uint8Array(32).fill(0x72)
+    const theirs = [DAVE, ALICE, CAROL].map((m) => wrap(DAVE, m, 2, k2raw))
+    await anchor(DAVE, await EpochKeys.import(REPO, 2, k2raw), { defaultBranch: 'main', prevEpoch: 1, prevEpochKey: new Uint8Array(k1raw) })
+    theirs.push(String((chain['config'] ?? []).at(-1)?.['$id']))
+    for (const d of theirs) hidden.add(d)
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      // seen only once the removal's own anchor has landed after it
+      if (s.kind === 'waiting' && 'what' in s && s.what.startsWith('the anchor of epoch')) for (const d of theirs) hidden.delete(d)
+    }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ outcome: 'lost' })
+    expect((err as Error).message).toMatch(/^another maintainer rotated to epoch 2 first/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(2)
+    expect(wrapsTo(BOB, 2)).toBe(0)
+  })
+
+  it('a second try that landed is reported as a changed key, whatever fails after it', async () => {
+    await bobMadeTheKey()
+    let anchors = 0
+    const err = await removePrivateMember(ctx, b58(BOB), 'maintainer', 'rm-maker', (s) => {
+      failAfterDelete(1)(s)
+      // the last anchor it waits for: every list read after it fails for a while
+      if (s.kind === 'waiting' && 'what' in s && s.what === 'the anchor of epoch 3') {
+        anchors += 1
+        membersFail = 1
+      }
+    }).catch((e: unknown) => e)
+    expect(anchors).toBe(1)
+    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(3)
+  })
+
+  it('a failed last check says the key was rotated', async () => {
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', (s) => {
+      if (s.kind === 'anchored') membersFail = 1000
+    }).catch((e: unknown) => e)
+    membersFail = 0
+    expect((err as Error).message).toMatch(/^the member was removed and the key was rotated, but the check after it didn't finish \(network: member list read failed\)/)
+    expect((await aliceSession()).resolution.writeEpoch).toBe(1)
+  })
+
+  it('a role that leaves the key as it is never counts as done on a list that cannot be read', async () => {
+    members.push({ identity: b58(BOB), role: 'maintainer', createdAt: 6 })
+    onRevoked = () => (membersFail = 1000)
+    await expect(removePrivateMember(ctx, b58(BOB), 'writer', 'drop-writer')).rejects.toThrow()
+  })
+
+  it('sends to Repair when it would rotate', async () => {
+    const err = await removePrivateMember(ctx, b58(CAROL), 'writer', 'rm-carol', failAfterDelete(100)).catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/not rotated yet .*Open Repair on the repo page to finish/)
+    expect(planRepair(await aliceSession(), b58(ALICE), FORGE)?.rotate).toEqual([b58(CAROL)])
   })
 })
