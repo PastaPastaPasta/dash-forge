@@ -10,6 +10,7 @@ import { NETWORKS, type Network } from '../constants'
 import { readMaintainers } from '../repo/members'
 import { readRepoById } from '../repo/resolveRepo'
 import { authSdk } from '../sdk/facade'
+import { wholeSdk } from '../sdk/whole-sdk'
 import { decodeIdentifier } from './base58'
 import { deriveAppEncryptionKey, deriveAt, identityKeyPath, invalidMnemonicMessage, isValidMnemonic, normalizeMnemonic, wasmNetwork } from './hd'
 import { WrongMasterKeyError, assertMasterKeyOf, sendIdentityUpdate } from './limited-key'
@@ -66,7 +67,7 @@ async function masterWifOf(identity: Parameters<typeof assertMasterKeyOf>[0], id
  */
 export function phraseReplaceSyncKey(sdk: EvoSDK, network: Network, identityId: string, contractId: string, mnemonic: string): ReplaceSyncKey {
   return async (add, disable) => {
-    const { ContractBounds, IdentityPublicKeyInCreation, IdentitySigner, PrivateKey } = await import('@dashevo/evo-sdk')
+    const { ContractBounds, IdentityPublicKeyInCreation, IdentitySigner, PrivateKey } = await wholeSdk()
     const identity = await authSdk(sdk).identities.fetch(identityId)
     if (!identity) throw new Error(`identity ${identityId} not found`)
     const master = PrivateKey.fromWIF(await masterWifOf(identity, identityId, mnemonic, network))

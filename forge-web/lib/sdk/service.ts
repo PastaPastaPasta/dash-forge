@@ -54,7 +54,11 @@ import { isQuorumMiss, isQuorumServiceError, isStaleConnectionError } from './un
 import { loadContractSnapshots, type ContractSnapshots } from './contract-seed'
 import { followSdkVersion, setStaleContractHandler, shareInFlight, type StaleContractCause } from './query'
 import { compileWasm, onWasmProgress, type DownloadProgress } from './wasm-fetch'
+import { loadRest, loadRestWhenQuiet, onRestLost, REST_LOST, restLost } from './wasm-rest'
 import { setWriteHold } from './write'
+
+/** The status once {@link restLost}. */
+const LOST: SdkStatus = { phase: 'error', message: REST_LOST, retryAt: null, stopped: true }
 
 /** How often the seeded contracts are checked against the network (spec §3.4: once per hour). */
 const SEED_CHECK_MS = 60 * 60 * 1000
@@ -95,6 +99,8 @@ export interface Connection {
   readonly seeded: Map<string, number>
   /** The warm-up's version read, when it was still running as the connection went live ({@link learnVersion}). */
   readonly warming?: Promise<unknown>
+  /** Settles when this SDK has a proved answer to tell the network's version from, or none came ({@link proveVersion}). */
+  readonly versionProved?: Promise<unknown> | undefined
   /** The seeded contracts' latest versions, when the warm-up read them ({@link revalidateSeeded} uses them). */
   readonly latest?: LatestVersions
 }
@@ -251,8 +257,8 @@ function versionOf(sdk: EvoSDK): number | undefined {
  */
 function dispose(connection: Connection): void {
   // The warm-up's read still borrows the SDK: free it once that read settles.
-  if (connection.warming !== undefined) {
-    void connection.warming.then(() => dispose({ sdk: connection.sdk, seeded: connection.seeded }))
+  if (connection.warming !== undefined || connection.versionProved !== undefined) {
+    void Promise.all([connection.warming, connection.versionProved]).then(() => dispose({ sdk: connection.sdk, seeded: connection.seeded }))
     return
   }
   try {
@@ -336,6 +342,7 @@ export class EvoSdkService {
     onWasmProgress((progress) => this.onProgress(progress))
     // The SDK met a quorum its list lacks and is asking the quorum service again: say so at once.
     onQuorumLag(() => this.notify())
+    onRestLost(() => this.lose())
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (!visible()) return
@@ -563,6 +570,17 @@ export class EvoSdkService {
     this.scheduleRetry()
   }
 
+  /**
+   * The SDK's own code stopped half way ({@link restLost}): no connection can be built on it again, so
+   * the reader is told, and the "Try again" button loads the page (`hooks/use-sdk.ts`). Not by itself: what
+   * they typed is still there.
+   */
+  private lose(): void {
+    this.clearRetry()
+    this.down = true
+    this.setStatus(LOST)
+  }
+
   /** Try a failed connect again now (the "Try again" button). */
   retryNow(): void {
     if (this.status.phase !== 'error') return
@@ -573,6 +591,7 @@ export class EvoSdkService {
 
   /** Retry a failed connect: the first connect if there is none, else a refresh. */
   private retryConnect(): void {
+    if (restLost()) return
     if (this.current === null) void this.connectFirst().catch(() => undefined)
     else void this.refresh()
   }
@@ -647,10 +666,13 @@ export class EvoSdkService {
     // match): are the seeded contracts still the network's current versions?
     if (this.network !== null) {
       const key = NETWORKS[this.network].key
-      void this.track(connection, () => revalidateSeeded(connection, key, replaced))
+      // After the version's answer, which this would ask for too.
+      const revalidate = (): Promise<void> => revalidateSeeded(connection, key, replaced)
+      void this.track(connection, () => connection.versionProved?.then(revalidate) ?? revalidate())
     }
     this.setStatus({ phase: 'ready' })
-    if (previous !== null) this.retire(previous)
+    if (previous === null) loadRestWhenQuiet()
+    else this.retire(previous)
   }
 
   /**
@@ -661,7 +683,7 @@ export class EvoSdkService {
   refresh(): Promise<boolean> {
     if (this.refreshing) return this.refreshing
     const config = this.config
-    if (config === null || this.current === null) return Promise.resolve(false)
+    if (config === null || this.current === null || restLost()) return Promise.resolve(false)
     const epoch = this.epoch
     this.refreshDue = false
     const run = this.attempt(config).then(
@@ -712,11 +734,13 @@ export class EvoSdkService {
 
   /**
    * Run `write` as a write the connection must not be swapped under (the SDK's per-instance
-   * nonce cache, see the module comment). A refresh that completes meanwhile waits.
+   * nonce cache, see the module comment). A refresh that completes meanwhile waits. The part of the
+   * SDK only writes use is in first (`wasm-rest.ts`).
    */
   async holdForWrite<T>(write: () => Promise<T>): Promise<T> {
     this.runningWrites++
     try {
+      await loadRest()
       return await write()
     } finally {
       this.runningWrites--
@@ -984,7 +1008,8 @@ export class EvoSdkService {
   }
 
   private setStatus(status: SdkStatus): void {
-    this.status = status
+    // Nothing that was still running when the SDK was lost says otherwise.
+    this.status = restLost() ? LOST : status
     this.notify()
   }
 
@@ -1061,7 +1086,12 @@ export class EvoSdkService {
             get: (_target, method) => {
               const value = (this.live().sdk as unknown as Facades)[name]?.[method as string]
               if (typeof value !== 'function' || typeof method !== 'string') return value
-              const call = (sdk: EvoSDK, args: unknown[]): unknown => (sdk as unknown as Facades)[name]![method]!(...args)
+              const run = (sdk: EvoSDK, args: unknown[]): unknown => (sdk as unknown as Facades)[name]![method]!(...args)
+              // A composite query would ask for the same proof again while {@link proveVersion} waits for it.
+              const call = (sdk: EvoSDK, args: unknown[]): unknown => {
+                const proved = `${name}.${method}` === 'documents.composite' ? this.live().versionProved : undefined
+                return proved === undefined ? run(sdk, args) : proved.then(() => run(sdk, args))
+              }
               if (!RETRYABLE_READS.has(`${name}.${method}`)) return (...args: unknown[]) => this.track(this.live(), (sdk) => call(sdk, args))
               return (...args: unknown[]) => {
                 const contract = name === 'documents' || name === 'contracts' ? contractOf(args) : undefined
@@ -1105,6 +1135,18 @@ async function preload(sdk: EvoSDK, contractIds: readonly string[]): Promise<voi
   )
 }
 
+/** Once the browser has run what is waiting, without the delay a timer may be given. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      resolve()
+    }
+    port2.postMessage(null)
+  })
+}
+
 /**
  * Add the deployment's contract snapshots (`contract-seed.ts`) to the SDK's contract cache,
  * so no page spends a `getDataContract` request on them. `outdated` snapshots (an earlier
@@ -1119,6 +1161,8 @@ async function seed(sdk: EvoSDK, snapshots: ContractSnapshots, outdated: Readonl
   if (entries.length === 0) return seeded
   const { DataContract } = await import('@dashevo/evo-sdk')
   for (const [id, snapshot] of entries) {
+    // Each takes a phone a tenth of a second or more: let what was sent meanwhile ({@link proveVersion}) go out.
+    await nextTask()
     try {
       const contract = DataContract.fromBase64(snapshot.bytes, false, snapshot.platformVersion)
       if (await sdk.contracts.addKnown(contract)) seeded.set(id, snapshot.version)
@@ -1175,6 +1219,21 @@ export function unstoreSeeded(network: Network, ids: readonly string[]): void {
     else localStorage.setItem(key, JSON.stringify(Object.fromEntries(kept)))
   } catch {
     // No storage, or not the JSON expected: the SDK loads what it can.
+  }
+}
+
+/**
+ * Ask for one small proved answer (the genesis epoch), the question the SDK asks by itself before its
+ * first query of a kind not every node has served forever (a composite, a `timeRange`): only a proved
+ * answer of this very SDK tells it the network's version, whatever it was seeded with. Asked as soon as
+ * it is connected, it is on its way while the page decodes the bundled contracts. Never rejects: without
+ * an answer, the SDK asks again when it needs one.
+ */
+async function proveVersion(sdk: EvoSDK): Promise<void> {
+  try {
+    await sdk.epoch.epochsInfo({ startEpoch: 0, count: 1, ascending: true })
+  } catch {
+    // The reads learn it.
   }
 }
 
@@ -1465,9 +1524,9 @@ async function connectTrusted(config: EvoSdkConfig, carry: Carry, signal: AbortS
 }
 
 /** Throw if the connect was abandoned during the last step, freeing the SDK it built. */
-function step(signal: AbortSignal, sdk: EvoSDK | null): void {
+function step(signal: AbortSignal, sdk: EvoSDK | null, versionProved?: Promise<unknown>): void {
   if (!signal.aborted) return
-  if (sdk !== null) dispose({ sdk, seeded: new Map() })
+  if (sdk !== null) dispose({ sdk, seeded: new Map(), versionProved })
   throw new Error('the connect was abandoned')
 }
 
@@ -1530,15 +1589,16 @@ async function connectAndWarm(
   }
   await sdk.connect()
   step(signal, sdk)
+  const versionProved = proveVersion(sdk)
   // Seed the bundled contracts, then preload what is still missing, BEFORE the connection goes
   // live so callers never see an unwarmed SDK.
   const seeded = await seed(sdk, snapshots, carry.outdated)
-  step(signal, sdk)
+  step(signal, sdk, versionProved)
   await preload(sdk, config.contractIds.filter((id) => !seeded.has(id)))
-  step(signal, sdk)
+  step(signal, sdk, versionProved)
   const ids = seeded.size > 0 ? [...seeded.keys()] : [NETWORKS[config.network].dpnsContractId]
   const { latest, running } = await learnVersion(sdk, floor, ids)
-  const connection: Connection = { sdk, seeded, ...(running !== undefined ? { warming: running } : {}), ...(latest !== undefined ? { latest } : {}) }
+  const connection: Connection = { sdk, seeded, versionProved, ...(running !== undefined ? { warming: running } : {}), ...(latest !== undefined ? { latest } : {}) }
   if (signal.aborted) {
     dispose(connection)
     throw new Error('the connect was abandoned')

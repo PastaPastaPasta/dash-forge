@@ -17,6 +17,7 @@ import type { EvoSDK } from '@dashevo/evo-sdk'
 import type { Network } from '../constants'
 import { QUORUM_BUDGET_MS, ensureSdk, evoSdkService } from '../sdk/service'
 import { wasmDownloadInFlight } from '../sdk/wasm-fetch'
+import { loadRest } from '../sdk/wasm-rest'
 import { StepTimeoutError, withTimeout } from '../timeout'
 import { errorMessage } from '../utils'
 
@@ -66,7 +67,8 @@ export const PHASE_TEXT: Readonly<Record<ConnectPhase, string>> = {
 let loaded = false
 
 /**
- * Load the evo-sdk chunk and init its WASM, within {@link LIBRARY_LOAD_MS}.
+ * Load the evo-sdk chunk and init its WASM, all of it (`wasm-rest.ts`: signing in uses what reading
+ * does not), within {@link LIBRARY_LOAD_MS}.
  *
  * A call that finds the page's own download already running joins it. That download may have been
  * retrying (with backoff) while the network was down; if its last attempt fails just as the network
@@ -76,7 +78,7 @@ let loaded = false
 export async function loadSdkLibrary(onPhase?: (p: ConnectPhase) => void): Promise<void> {
   if (loaded) return
   onPhase?.('downloading')
-  const attempt = (): Promise<unknown> => import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber())
+  const attempt = (): Promise<unknown> => import('@dashevo/evo-sdk').then((evo) => evo.EvoSDK.getLatestVersionNumber()).then(loadRest)
   const joined = wasmDownloadInFlight()
   const deadline = Date.now() + LIBRARY_LOAD_MS
   try {

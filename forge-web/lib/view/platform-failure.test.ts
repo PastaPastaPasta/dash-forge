@@ -66,6 +66,12 @@ describe('connectFailureCopy: offline and a failed verifier download', () => {
   })
 })
 
+it('connectFailureCopy: an SDK that stopped half way needs the page loaded again, online or not', () => {
+  const message = 'the Platform SDK download failed part way'
+  expect(connectFailureCopy(message, { network: 'mainnet', cached: false }).body).toMatch(/reload the page/)
+  expect(connectFailureCopy(message, { network: 'mainnet', cached: true, offline: true }).body).toMatch(/reload the page/)
+})
+
 describe('unreachableReadCopy', () => {
   it('a quorum the app has no key for yet is the key service lagging, not Platform down (#212)', () => {
     const c = unreachableReadCopy(QUORUM_GONE, { network: 'testnet', offline: false })
